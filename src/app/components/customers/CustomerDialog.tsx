@@ -23,7 +23,7 @@ interface CustomerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   customer?: any; // If provided, we are in edit mode
-  onSuccess: () => void;
+  onSuccess?: (savedCustomer?: any) => void;
 }
 
 export function CustomerDialog({ open, onOpenChange, customer, onSuccess }: CustomerDialogProps) {
@@ -128,13 +128,14 @@ export function CustomerDialog({ open, onOpenChange, customer, onSuccess }: Cust
       const url = isEdit ? `/customers/${customer.id}` : '/customers';
       const method = isEdit ? 'PATCH' : 'POST';
 
-      await apiRequest(url, {
+      const res = await apiRequest<any>(url, {
         method,
         body: JSON.stringify(formData),
       });
 
       toast.success(isEdit ? 'Cliente actualizado' : 'Cliente creado exitosamente');
-      onSuccess();
+      const savedCustomer = res?.data || res;
+      if (onSuccess) onSuccess(savedCustomer);
       onOpenChange(false);
     } catch (error: any) {
       toast.error(error.message || 'Error al guardar el cliente');

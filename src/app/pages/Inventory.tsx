@@ -123,27 +123,45 @@ import { CategoriesManager } from './CategoriesManager';
 import { SubcategoriesManager } from './SubcategoriesManager';
 import { TagsManager } from './TagsManager';
 import { BrandsManager } from './BrandsManager';
-import { Tag, ListTree, Hash, Award } from "lucide-react";
+import { CombosPanel } from '../components/catalog/CombosPanel';
+import { Tag, ListTree, Hash, Award, Layers } from "lucide-react";
 
 export function Inventory() {
-  const [activeTab, setActiveTab] = useState<'inventario' | 'catalogo' | 'categorias' | 'subcategorias' | 'marcas' | 'etiquetas' | 'vencidos'>('inventario');
+  const { user } = useAuth();
+  const canManageCombos = !!user && (
+    (user.roleId !== undefined && user.roleId <= 3) ||
+    ['PROPIETARIO', 'ADMINISTRADOR', 'SUPERVISOR'].includes(user.role?.toUpperCase() || '')
+  );
+  const [activeTab, setActiveTab] = useState<'inventario' | 'catalogo' | 'combos' | 'categorias' | 'subcategorias' | 'marcas' | 'etiquetas' | 'vencidos'>('inventario');
 
   return (
     <div className="flex flex-col gap-6 h-full">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-[var(--text-main)]">
-          Inventario y Catálogo
-        </h1>
-        <p className="text-[var(--text-sec)]">
-          Manejo de existencias físicas y catálogo de productos
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold text-[var(--text-main)]">
+            Inventario y Catálogo
+          </h1>
+          <p className="text-[var(--text-sec)]">
+            Manejo de existencias físicas, catálogo y ofertas / combos virtuales
+          </p>
+        </div>
+        {canManageCombos && activeTab !== 'combos' && (
+          <Button
+            variant="outline"
+            onClick={() => setActiveTab('combos')}
+            className="font-bold gap-2 border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 self-start sm:self-auto"
+          >
+            <Layers size={16} />
+            Crear Oferta / Combo
+          </Button>
+        )}
       </div>
 
-      <div className="flex border-b border-[var(--border)] -mb-2">
+      <div className="flex flex-wrap shrink-0 border-b border-[var(--border)] -mb-2">
         <button
           onClick={() => setActiveTab('inventario')}
-          className={`px-6 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 ${
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
             activeTab === 'inventario' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
           }`}
         >
@@ -152,7 +170,7 @@ export function Inventory() {
         </button>
         <button
           onClick={() => setActiveTab('catalogo')}
-          className={`px-6 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 ${
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
             activeTab === 'catalogo' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
           }`}
         >
@@ -160,8 +178,17 @@ export function Inventory() {
           Catálogo
         </button>
         <button
+          onClick={() => setActiveTab('combos')}
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+            activeTab === 'combos' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
+          }`}
+        >
+          <Layers size={17} />
+          Ofertas / Combos
+        </button>
+        <button
           onClick={() => setActiveTab('categorias')}
-          className={`px-6 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 ${
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
             activeTab === 'categorias' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
           }`}
         >
@@ -170,7 +197,7 @@ export function Inventory() {
         </button>
         <button
           onClick={() => setActiveTab('subcategorias')}
-          className={`px-6 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 ${
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
             activeTab === 'subcategorias' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
           }`}
         >
@@ -179,7 +206,7 @@ export function Inventory() {
         </button>
         <button
           onClick={() => setActiveTab('marcas')}
-          className={`px-6 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 ${
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
             activeTab === 'marcas' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
           }`}
         >
@@ -188,7 +215,7 @@ export function Inventory() {
         </button>
         <button
           onClick={() => setActiveTab('etiquetas')}
-          className={`px-6 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 ${
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
             activeTab === 'etiquetas' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
           }`}
         >
@@ -197,7 +224,7 @@ export function Inventory() {
         </button>
         <button
           onClick={() => setActiveTab('vencidos')}
-          className={`px-6 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 ${
+          className={`px-4 py-3 font-bold text-sm transition-all border-b-2 -mb-[2px] cursor-pointer flex items-center gap-2 whitespace-nowrap ${
             activeTab === 'vencidos' ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--text-sec)]'
           }`}
         >
@@ -208,6 +235,7 @@ export function Inventory() {
 
       {activeTab === 'inventario' && <InventoryList />}
       {activeTab === 'catalogo' && <Catalog hideTitle={true} />}
+      {activeTab === 'combos' && <CombosPanel canManage={canManageCombos} />}
       {activeTab === 'categorias' && <CategoriesManager />}
       {activeTab === 'subcategorias' && <SubcategoriesManager />}
       {activeTab === 'marcas' && <BrandsManager />}

@@ -2,12 +2,15 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Search, Eye, Filter, Calendar as CalendarIcon, 
   TruckIcon, CheckCircle2, Trash2, X, PackageCheck, Plus, Mail, MapPin, PenTool, BarChart3, Camera, Ban, Copy, ExternalLink,
-  Phone, AlertTriangle
+  Phone, AlertTriangle, Banknote, ShieldCheck
 } from 'lucide-react';
 import { addressMapLink } from '../components/transport/mapUtils';
 import { toast } from 'sonner';
 import { useSearchParams } from 'react-router';
 import { Printer } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { ReportPaymentDialog } from '../components/delivery-notes/ReportPaymentDialog';
+import { ReportedPaymentsReviewDialog } from '../components/delivery-notes/ReportedPaymentsReviewDialog';
 
 import { deliveryNotesService, DeliveryNoteResponse, DeliverDeliveryNoteDto, CreateDeliveryNoteDto, UpdateDeliveryNoteDto } from '../services/delivery-notes.service';
 import { searchProducts } from '../services/sales.service';
@@ -125,7 +128,13 @@ function DeliveryNotesList() {
     await printSequentialDeliveryNotes(selectedNotes);
   };
   
-  const [searchParams] = useSearchParams();
+  const { user } = useAuth();
+  const canReviewPayments = !!user && (
+    (user.roleId !== undefined && user.roleId <= 3) ||
+    ['PROPIETARIO', 'ADMINISTRADOR', 'SUPERVISOR'].includes(user.role?.toUpperCase() || '')
+  );
+
+  const [searchParams, setSearchParams] = useSearchParams();
   const statusFilter = searchParams.get('status') || 'all';
   const typeFilter = searchParams.get('type') || 'all';
   const dateFilter = searchParams.get('date') || '';
@@ -134,6 +143,37 @@ function DeliveryNotesList() {
   const transportQuery = searchParams.get('transport');
   const withTransportFilter = transportQuery === 'true' ? true : (transportQuery === 'false' ? false : 'all');
   const showCancelled = searchParams.get('showCancelled') === 'true';
+
+  // Pagos reportados en campo
+  const [reportPaymentNote, setReportPaymentNote] = useState<any | null>(null);
+  const [reportPaymentModalOpen, setReportPaymentModalOpen] = useState(false);
+  const [reviewPaymentsOpen, setReviewPaymentsOpen] = useState(false);
+  const [pendingReportedCount, setPendingReportedCount] = useState(0);
+
+  const fetchPendingReportedCount = async () => {
+    if (!canReviewPayments) return;
+    try {
+      const list = await deliveryNotesService.getPendingReportedPayments();
+      setPendingReportedCount(Array.isArray(list) ? list.length : 0);
+    } catch {
+      // Silencioso si aún no está aplicada la migración
+    }
+  };
+
+  useEffect(() => {
+    fetchPendingReportedCount();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canReviewPayments]);
+
+  useEffect(() => {
+    if (canReviewPayments && searchParams.get('reviewPayments') === '1') {
+      setReviewPaymentsOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('reviewPayments');
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, canReviewPayments]);
 
   const { vehicles } = useVehicles({ status: 'ALL' });
   const [routesList, setRoutesList] = useState<any[]>([]);
@@ -820,15 +860,107 @@ function DeliveryNotesList() {
     return <Badge variant="outline" className="text-[var(--text-sec)]">{type.replace('_', ' ')}</Badge>;
   };
 
+  const getInvoiceStatusBadge = (note: any) => {
+    const pendingReported = (note.reportedPayments || []).filter(
+      (p: any) => p.status === 'PENDIENTE_VALIDACION',
+    );
+    const pendingReportedTotal = pendingReported.reduce(
+      (sum: number, p: any) => sum + Number(p.amount || 0),
+      0,
+    );
+
+    const reportedBadge = pendingReported.length > 0 ? (
+      <Badge
+        key="reported-pending"
+        className="text-[10px] bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/40 font-bold"
+        title="Pago reportado en campo — No afecta saldos oficiales hasta ser validado"
+      >
+        PAGO REPORTADO / PENDIENTE VALIDACIÓN (${pendingReportedTotal.toFixed(2)})
+      </Badge>
+    ) : null;
+
+    if (!note.sale && !note.saleId) return reportedBadge;
+    const sale = note.sale;
+    let realStatusBadge: React.ReactNode = null;
+
+    if (sale?.creditSale) {
+      const cs = sale.creditSale;
+      const isPaid = cs.status === 'PAGADO' || Number(cs.remainingAmount) <= 0;
+      realStatusBadge = isPaid ? (
+        <Badge className="text-[10px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold">
+          PAGADO (CRÉDITO SALDADO)
+        </Badge>
+      ) : (
+        <Badge className="text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-bold">
+          CRÉDITO (SALDO: ${Number(cs.remainingAmount).toFixed(2)})
+        </Badge>
+      );
+    } else if (sale) {
+      realStatusBadge = sale.status === 'COMPLETADA' ? (
+        <Badge className="text-[10px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold">
+          PAGADO
+        </Badge>
+      ) : (
+        <Badge className="text-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 font-bold">
+          PENDIENTE DE PAGO
+        </Badge>
+      );
+    } else {
+      realStatusBadge = (
+        <Badge variant="outline" className="text-[10px] border-blue-400 text-blue-600">
+          Venta #{note.saleId}
+        </Badge>
+      );
+    }
+
+    return (
+      <>
+        {realStatusBadge}
+        {reportedBadge}
+      </>
+    );
+  };
+
+  const handleToggleUrgency = async (note: any) => {
+    try {
+      const newUrgent = !note.isUrgent;
+      await deliveryNotesService.updateDeliveryNote(note.id, { isUrgent: newUrgent });
+      toast.success(newUrgent ? 'Albarán marcado como URGENTE' : 'Albarán marcado como NORMAL');
+      fetchNotes();
+      fetchStats();
+      if (selectedNote && selectedNote.id === note.id) {
+        setSelectedNote({ ...selectedNote, isUrgent: newUrgent });
+      }
+    } catch (e: any) {
+      toast.error('No se pudo cambiar la prioridad del pedido');
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6 h-full">
-      <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex">
           <p className="text-xs text-[var(--text-sec)] italic">
             Los albaranes se generan automáticamente al confirmar ventas 
             o cotizaciones con envío activado.
           </p>
         </div>
+        {canReviewPayments && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setReviewPaymentsOpen(true)}
+            className="font-bold gap-2 border-indigo-500/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 self-end md:self-auto"
+          >
+            <ShieldCheck size={15} />
+            Validar Pagos Reportados
+            {pendingReportedCount > 0 && (
+              <Badge className="bg-rose-600 text-white text-[10px] px-1.5 py-0 ml-1">
+                {pendingReportedCount}
+              </Badge>
+            )}
+          </Button>
+        )}
       </div>
 
       <div className="mb-4">
@@ -932,20 +1064,20 @@ function DeliveryNotesList() {
                             ? note.customer?.name || (note.saleId ? `Venta #${note.saleId}` : 'Consumidor Final')
                             : note.toBranch?.name || `Sucursal #${note.toBranchId}`}
                         </span>
-                        <div className="flex gap-1 mt-1 flex-wrap">
-                          {note.saleId && (
-                            <Badge variant="outline" className="text-[10px] border-blue-400 text-blue-600">
-                              Venta #{note.saleId}
+                        <div className="flex gap-1 mt-1 flex-wrap items-center">
+                          {getInvoiceStatusBadge(note)}
+                          {note.isUrgent ? (
+                            <Badge className="text-[10px] bg-red-600 hover:bg-red-700 text-white font-bold">
+                              🚨 Urgente
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px] text-slate-500 border-slate-300 dark:border-slate-700">
+                              Normal
                             </Badge>
                           )}
                           {note.requiresTransport && (
                             <Badge variant="outline" className="text-[10px] border-[var(--primary)] text-[var(--primary)]">
                               Transporte
-                            </Badge>
-                          )}
-                          {(note as any).isUrgent && (
-                            <Badge className="text-[10px] bg-red-600 hover:bg-red-700 text-white font-bold">
-                              🚨 Urgente
                             </Badge>
                           )}
                           {(note as any).requiresUrbaneo && (
@@ -1007,6 +1139,20 @@ function DeliveryNotesList() {
                           <DropdownMenuItem onClick={() => handleOpenEmailModal(note)} className="font-bold cursor-pointer text-blue-600">
                             <Mail size={14} className="mr-2" /> Enviar Notificación
                           </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => handleToggleUrgency(note)} className="font-bold cursor-pointer text-amber-600">
+                            <AlertTriangle size={14} className="mr-2" /> {note.isUrgent ? 'Cambiar a NORMAL' : 'Marcar como URGENTE'}
+                          </DropdownMenuItem>
+                          {note.status !== 'CANCELADO' && (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setReportPaymentNote(note);
+                                setReportPaymentModalOpen(true);
+                              }}
+                              className="font-bold cursor-pointer text-indigo-600"
+                            >
+                              <Banknote size={14} className="mr-2" /> Registrar Pago (Campo)
+                            </DropdownMenuItem>
+                          )}
                           {note.status === 'EMITIDO' && (
                             <>
                               {note.requiresTransport && (
@@ -1210,8 +1356,99 @@ function DeliveryNotesList() {
                     );})}
                   </TableBody>
                 </Table>
+
+                {/* Estado de factura y pagos reportados en campo */}
+                <Card className="p-4 border-[var(--border)] bg-[var(--bg)]/40 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-black uppercase tracking-wider text-[var(--text-sec)] flex items-center gap-1.5">
+                        <Banknote size={14} className="text-indigo-600" />
+                        Estado de Factura y Pagos en Campo
+                      </span>
+                      {getInvoiceStatusBadge(selectedNote)}
+                    </div>
+                    {selectedNote.status !== 'CANCELADO' && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setReportPaymentNote(selectedNote);
+                          setReportPaymentModalOpen(true);
+                        }}
+                        className="h-7 text-xs font-bold gap-1.5 text-indigo-600 border-indigo-500/40 hover:bg-indigo-500/10"
+                      >
+                        <Banknote size={13} /> Registrar Pago
+                      </Button>
+                    )}
+                  </div>
+
+                  {selectedNote.reportedPayments && selectedNote.reportedPayments.length > 0 ? (
+                    <div className="space-y-2">
+                      {selectedNote.reportedPayments.map((rp: any) => (
+                        <div
+                          key={rp.id}
+                          className="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-black text-emerald-600 dark:text-emerald-400">
+                                ${Number(rp.amount).toFixed(2)}
+                              </span>
+                              <Badge variant="outline" className="text-[10px] font-bold">
+                                {rp.paymentMethod}
+                              </Badge>
+                              <Badge
+                                className={
+                                  rp.status === 'PENDIENTE_VALIDACION'
+                                    ? 'text-[10px] bg-indigo-500/15 text-indigo-600 border border-indigo-500/30 font-bold'
+                                    : rp.status === 'APROBADO'
+                                      ? 'text-[10px] bg-emerald-500/15 text-emerald-600 border border-emerald-500/30 font-bold'
+                                      : 'text-[10px] bg-rose-500/15 text-rose-600 border border-rose-500/30 font-bold'
+                                }
+                              >
+                                {rp.status === 'PENDIENTE_VALIDACION'
+                                  ? 'PAGO REPORTADO / PENDIENTE DE VALIDACIÓN'
+                                  : rp.status === 'APROBADO'
+                                    ? 'APROBADO (OFICIAL)'
+                                    : 'RECHAZADO'}
+                              </Badge>
+                            </div>
+                            <p className="text-[11px] text-[var(--text-sec)]">
+                              Reportado por <strong>{rp.reportedBy?.fullName || 'Empleado'}</strong> el{' '}
+                              {new Date(rp.reportedAt).toLocaleString('es-SV')}
+                              {rp.reference ? ` • Ref: ${rp.reference}` : ''}
+                            </p>
+                            {rp.notes && <p className="text-[11px] text-[var(--text-main)]">Obs: {rp.notes}</p>}
+                            {rp.reviewNotes && (
+                              <p className="text-[11px] text-[var(--text-sec)] italic">
+                                Revisión ({rp.reviewedBy?.fullName}): {rp.reviewNotes}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[var(--text-sec)] italic">
+                      No hay pagos reportados en campo para este albarán.
+                    </p>
+                  )}
+                </Card>
               </div>
               <DialogFooter className="p-4 border-t">
+                {selectedNote.status !== 'CANCELADO' && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setReportPaymentNote(selectedNote);
+                      setReportPaymentModalOpen(true);
+                    }}
+                    className="font-bold text-indigo-600 border-indigo-500/40 hover:bg-indigo-500/10 gap-1.5"
+                  >
+                    <Banknote size={15} /> Registrar Pago
+                  </Button>
+                )}
                 {selectedNote.status === 'EMITIDO' && selectedNote.requiresTransport && (
                   <Button onClick={() => { setDetailModalOpen(false); handleOpenDeliver(selectedNote); }} className="bg-emerald-600 text-white">
                     Registrar Entrega en Campo
@@ -1226,7 +1463,10 @@ function DeliveryNotesList() {
 
       {/* MODAL CONFIRMAR ENTREGA (Signature) */}
       <Dialog open={deliverModalOpen} onOpenChange={(o) => o ? setDeliverModalOpen(true) : confirmExit(() => setDeliverModalOpen(false))}>
-        <DialogContent className="max-w-6xl sm:max-w-6xl p-0 flex flex-col md:flex-row h-auto max-h-[90vh] md:h-[85vh] bg-[var(--bg)] border-[var(--border)] overflow-y-auto md:overflow-hidden rounded-2xl shadow-2xl">
+        <DialogContent
+          className="w-[96vw] max-w-7xl sm:max-w-7xl p-0 flex flex-col md:flex-row h-auto max-h-[95vh] md:h-[90vh] bg-[var(--bg)] border-[var(--border)] overflow-y-auto md:overflow-hidden rounded-2xl shadow-2xl"
+          style={{ maxWidth: '1400px', width: '96vw' }}
+        >
           {selectedNote && (
             <>
               {/* Left Column: Details & Items */}
@@ -1377,6 +1617,17 @@ function DeliveryNotesList() {
                 </div>
                 
                 <div className="p-6 md:p-8 border-t border-[var(--border)] bg-[var(--bg)]/50 flex flex-col gap-3 backdrop-blur-md">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setReportPaymentNote(selectedNote);
+                      setReportPaymentModalOpen(true);
+                    }}
+                    className="w-full h-11 font-bold text-indigo-600 border-indigo-500/40 hover:bg-indigo-500/10 rounded-xl gap-2"
+                  >
+                    <Banknote size={18} /> Registrar Pago Reportado en Campo
+                  </Button>
                   <Button 
                     onClick={handleDeliverSubmit} 
                     disabled={delivering} 
@@ -1525,6 +1776,44 @@ function DeliveryNotesList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ReportPaymentDialog
+        open={reportPaymentModalOpen}
+        onOpenChange={setReportPaymentModalOpen}
+        note={reportPaymentNote}
+        onSuccess={async () => {
+          await fetchNotes();
+          await fetchPendingReportedCount();
+          if (selectedNote && reportPaymentNote && selectedNote.id === reportPaymentNote.id) {
+            try {
+              const refreshed = await deliveryNotesService.getDeliveryNoteDetail(selectedNote.id);
+              setSelectedNote(refreshed);
+            } catch {
+              // ignore
+            }
+          }
+        }}
+      />
+
+      {canReviewPayments && (
+        <ReportedPaymentsReviewDialog
+          open={reviewPaymentsOpen}
+          onOpenChange={setReviewPaymentsOpen}
+          onReviewed={async () => {
+            await fetchNotes();
+            await fetchStats();
+            await fetchPendingReportedCount();
+            if (selectedNote && detailModalOpen) {
+              try {
+                const refreshed = await deliveryNotesService.getDeliveryNoteDetail(selectedNote.id);
+                setSelectedNote(refreshed);
+              } catch {
+                // ignore
+              }
+            }
+          }}
+        />
+      )}
 
       <UnsavedChangesDialog open={exitDialogOpen} onConfirm={confirmDiscard} onCancel={cancelDiscard} />
     </div>

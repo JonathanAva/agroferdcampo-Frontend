@@ -23,8 +23,10 @@ export interface CreateDeliveryNoteDto {
 
 export interface UpdateDeliveryNoteDto {
   vehicleId?: number;
+  driverId?: number;
   scheduledAt?: string;
   notes?: string;
+  isUrgent?: boolean;
 }
 
 export interface DeliverDeliveryNoteItemDto {
@@ -41,8 +43,64 @@ export interface DeliverDeliveryNoteDto {
   proofPhotos?: string[];
 }
 
+export type ReportedPaymentStatus = 'PENDIENTE_VALIDACION' | 'APROBADO' | 'RECHAZADO';
+
+export interface ReportedDeliveryPayment {
+  id: number;
+  branchId: number;
+  deliveryNoteId: number;
+  saleId?: number | null;
+  customerId?: number | null;
+  amount: string | number;
+  paymentMethod: string;
+  reference?: string | null;
+  notes?: string | null;
+  status: ReportedPaymentStatus;
+  reportedByUserId: number;
+  reportedAt: string;
+  reviewedByUserId?: number | null;
+  reviewedAt?: string | null;
+  reviewNotes?: string | null;
+  creditPaymentId?: number | null;
+  generalCashEntryId?: number | null;
+  deliveryNote?: {
+    id: number;
+    number: string;
+    status: string;
+  };
+  customer?: {
+    id: number;
+    name: string;
+    phone?: string | null;
+  } | null;
+  sale?: {
+    id: number;
+    totalAmount?: string | number;
+    status?: string;
+    paymentMethod?: string;
+    dteResponse?: { numeroControl?: string | null } | null;
+    creditSale?: {
+      id: number;
+      status: string;
+      originalAmount?: string | number;
+      paidAmount?: string | number;
+      remainingAmount?: string | number;
+    } | null;
+  } | null;
+  reportedBy?: { id: number; fullName: string };
+  reviewedBy?: { id: number; fullName: string } | null;
+}
+
+export interface CreateReportedPaymentDto {
+  amount: number;
+  paymentMethod: string;
+  reference?: string;
+  notes?: string;
+}
+
 export interface DeliveryNoteResponse {
   id: number;
+  number?: string;
   fromBranchId: number;
   type: 'CLIENTE' | 'TRASLADO_SUCURSAL';
   status: 'EMITIDO' | 'ENTREGADO' | 'CON_DIFERENCIAS' | 'CANCELADO';
@@ -50,6 +108,7 @@ export interface DeliveryNoteResponse {
   toBranchId?: number;
   customerId?: number;
   notes?: string;
+  isUrgent?: boolean;
   issuedAt: string;
   vehicleId?: number;
   driverId?: number;
@@ -69,6 +128,7 @@ export interface DeliveryNoteResponse {
   driver?: any;
   route?: any;
   sale?: any;
+  reportedPayments?: ReportedDeliveryPayment[];
   items: Array<{
     id: number;
     productId: number;
@@ -183,5 +243,45 @@ export const deliveryNotesService = {
       method: 'POST',
       body: JSON.stringify({ observation }),
     });
-  }
+  },
+
+  // ── Pagos reportados en campo ──
+  reportPayment: async (
+    deliveryNoteId: number,
+    payload: CreateReportedPaymentDto,
+  ): Promise<ReportedDeliveryPayment> => {
+    return await apiRequest<ReportedDeliveryPayment>(`/delivery-notes/${deliveryNoteId}/reported-payments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getReportedPayments: async (status?: ReportedPaymentStatus): Promise<ReportedDeliveryPayment[]> => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return await apiRequest<ReportedDeliveryPayment[]>(`/delivery-notes/reported-payments${qs}`);
+  },
+
+  getPendingReportedPayments: async (): Promise<ReportedDeliveryPayment[]> => {
+    return await apiRequest<ReportedDeliveryPayment[]>('/delivery-notes/reported-payments/pending');
+  },
+
+  approveReportedPayment: async (
+    paymentId: number,
+    payload: { cashRegisterId?: number; reviewNotes?: string },
+  ): Promise<ReportedDeliveryPayment> => {
+    return await apiRequest<ReportedDeliveryPayment>(`/delivery-notes/reported-payments/${paymentId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  rejectReportedPayment: async (
+    paymentId: number,
+    payload: { reviewNotes: string },
+  ): Promise<ReportedDeliveryPayment> => {
+    return await apiRequest<ReportedDeliveryPayment>(`/delivery-notes/reported-payments/${paymentId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };

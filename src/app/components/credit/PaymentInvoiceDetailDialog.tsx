@@ -54,6 +54,7 @@ export function PaymentInvoiceDetailDialog({
   allPayments = [],
   open,
   onOpenChange,
+  onOpenInvoiceSaleId,
 }: PaymentInvoiceDetailDialogProps) {
   const navigate = useNavigate();
 
@@ -93,6 +94,10 @@ export function PaymentInvoiceDetailDialog({
 
   // Abrir detalle completo de la factura
   const handleOpenSale = async (saleId: number) => {
+    if (onOpenInvoiceSaleId) {
+      onOpenInvoiceSaleId(saleId);
+      return;
+    }
     setActiveSaleId(saleId);
     setViewMode('invoice');
     setLoadingSale(true);
@@ -100,8 +105,10 @@ export function PaymentInvoiceDetailDialog({
       const data = await getSaleDetail(saleId);
       setSaleDetail(data);
     } catch (e: any) {
-      toast.error('No se pudo cargar la información de la factura');
+      toast.error('No se pudo cargar la vista embebida, abriendo en Ventas...');
       console.error(e);
+      onOpenChange(false);
+      navigate(`/sales?openSaleId=${saleId}`);
     } finally {
       setLoadingSale(false);
     }

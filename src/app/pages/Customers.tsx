@@ -105,6 +105,22 @@ export function Customers() {
     fetchCustomers();
   }, [currentPage, searchTerm, showInactive, typeFilter]);
 
+  // Abrir automáticamente la ficha del cliente si viene desde búsqueda global o enlace directo
+  useEffect(() => {
+    const openCustomerIdParam = searchParams.get("openCustomer");
+    if (openCustomerIdParam && !isNaN(Number(openCustomerIdParam))) {
+      const custId = Number(openCustomerIdParam);
+      apiRequest<any>(`/customers/${custId}`)
+        .then((cust) => {
+          if (cust) {
+            setSelectedCustomer(cust);
+            setIsDialogOpen(true);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [searchParams]);
+
   const fetchCustomers = async () => {
     setLoading(true);
     try {

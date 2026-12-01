@@ -756,6 +756,21 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
     setIsDialogOpen(true);
   };
 
+  // Abrir automáticamente la ficha del producto si viene desde búsqueda global o enlace directo
+  useEffect(() => {
+    const openProductIdParam = searchParams.get("openProduct");
+    if (openProductIdParam && !isNaN(Number(openProductIdParam))) {
+      const prodId = Number(openProductIdParam);
+      apiRequest<any>(`/catalog/products/${prodId}`)
+        .then((prod) => {
+          if (prod) {
+            openDialog(prod);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [searchParams]);
+
   const openCopyDialog = (product: CatalogProduct) => {
     setTagFilterQuery("");
     setQuickTagName("");

@@ -26,6 +26,22 @@ export interface CostAccessResponse {
   items: { id: number; costPrice: number | null; catalogCostPrice: number | null }[];
 }
 
+export interface QuoteTag {
+  id: number;
+  name: string;
+  color: string;
+  isActive?: boolean;
+  createdAt?: string;
+}
+
+export interface QuoteTagAssignment {
+  id: number;
+  quoteId: number;
+  tagId: number;
+  assignedAt: string;
+  tag: QuoteTag;
+}
+
 export interface CreateQuoteDto {
   customerId?: number;
   validDays: number;
@@ -42,6 +58,7 @@ export interface CreateQuoteDto {
   deliveryAddress?: string;
   deliveryAddressData?: any;
   scheduledAt?: string;
+  tagIds?: number[];
 }
 
 export interface QuoteResponse {
@@ -72,6 +89,8 @@ export interface QuoteResponse {
     documentNumber?: string;
     email?: string;
     phone?: string;
+    creditLimit?: string | number;
+    creditBalance?: string | number;
   };
   sale?: {
     id: number;
@@ -100,6 +119,7 @@ export interface QuoteResponse {
     id: number;
     fullName: string;
   };
+  tags?: QuoteTagAssignment[];
   items: Array<{
     id: number;
     productId: number;
@@ -138,6 +158,7 @@ export interface QuoteFilters {
   endDate?: string;
   search?: string;
   excludeCancelled?: boolean;
+  tagId?: number;
 }
 
 export const quotesService = {
@@ -158,6 +179,7 @@ export const quotesService = {
     if (filters.endDate) params.set('endDate', filters.endDate);
     if (filters.search) params.set('search', filters.search);
     if (filters.excludeCancelled) params.set('excludeCancelled', 'true');
+    if (filters.tagId) params.set('tagId', String(filters.tagId));
 
     return await apiRequest<PaginatedQuotes>(`${BASE}?${params.toString()}`);
   },
@@ -206,6 +228,7 @@ export const quotesService = {
     allowNegativeStock?: boolean;
     creditDays?: number;
     dueDate?: string;
+    tagIds?: number[];
   }): Promise<any> => {
     return await apiRequest(`${BASE}/${id}/confirm`, {
       method: 'POST',
@@ -225,5 +248,38 @@ export const quotesService = {
       method: 'POST',
       body: JSON.stringify({ email }),
     });
-  }
+  },
+
+  // ── Etiquetas personalizadas de cotizaciones ──
+  getTags: async (search?: string): Promise<QuoteTag[]> => {
+    const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+    return await apiRequest<QuoteTag[]>(`${BASE}/tags${qs}`);
+  },
+
+  createTag: async (payload: { name: string; color?: string }): Promise<QuoteTag> => {
+    return await apiRequest<QuoteTag>(`${BASE}/tags`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateTag: async (tagId: number, payload: { name?: string; color?: string }): Promise<QuoteTag> => {
+    return await apiRequest<QuoteTag>(`${BASE}/tags/${tagId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteTag: async (tagId: number): Promise<{ deleted: boolean; id: number }> => {
+    return await apiRequest<{ deleted: boolean; id: number }>(`${BASE}/tags/${tagId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  setQuoteTags: async (quoteId: number, tagIds: number[]): Promise<QuoteResponse> => {
+    return await apiRequest<QuoteResponse>(`${BASE}/${quoteId}/tags`, {
+      method: 'PATCH',
+      body: JSON.stringify({ tagIds }),
+    });
+  },
 };

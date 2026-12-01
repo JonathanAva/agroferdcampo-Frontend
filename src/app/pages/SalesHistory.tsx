@@ -2261,10 +2261,22 @@ export function SalesHistory() {
                                   {item.quantity}
                                 </TableCell>
                                 <TableCell>
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <p className="font-bold text-[var(--text-main)] uppercase">
                                       {item.customName || item.product?.name}
                                     </p>
+                                    {(item as any).comboSnapshot && (
+                                      <Badge
+                                        variant="outline"
+                                        className={
+                                          (item as any).comboSnapshot.offerType === "OFERTA"
+                                            ? "text-[9px] px-1.5 py-0 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-black"
+                                            : "text-[9px] px-1.5 py-0 bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-black"
+                                        }
+                                      >
+                                        {(item as any).comboSnapshot.offerType === "OFERTA" ? "OFERTA" : "COMBO"}
+                                      </Badge>
+                                    )}
                                     {(item as any).soldWithoutStock && (
                                       <Badge
                                         variant="outline"
@@ -2278,6 +2290,19 @@ export function SalesHistory() {
                                   <p className="text-[10px] text-[var(--text-sec)] uppercase">
                                     Cód: {item.product?.id}
                                   </p>
+                                  {(item as any).comboSnapshot?.items?.length > 0 && (
+                                    <div className="mt-1.5 pl-2.5 border-l-2 border-amber-500/40 space-y-0.5 text-[11px] text-[var(--text-sec)]">
+                                      <p className="text-[9px] font-black uppercase text-amber-600 dark:text-amber-400">
+                                        Componentes descontados ({(item as any).comboSnapshot.comboQtySold || item.quantity}× combo):
+                                      </p>
+                                      {(item as any).comboSnapshot.items.map((ci: any, cIdx: number) => (
+                                        <p key={cIdx} className="leading-tight">
+                                          • <strong className="text-[var(--text-main)]">{ci.totalQuantityDeducted}</strong> {ci.unitType || ''} — {ci.productName}
+                                          {ci.isBonus ? ' (Bonificación)' : ''}
+                                        </p>
+                                      ))}
+                                    </div>
+                                  )}
                                 </TableCell>
                                 <TableCell className="text-right text-[var(--text-sec)] font-medium">
                                   ${Number(item.unitPrice).toFixed(4)}

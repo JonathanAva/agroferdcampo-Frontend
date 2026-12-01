@@ -66,7 +66,7 @@ export function GlobalSearch() {
               subtitle: c.nit || c.documentNumber || 'Cliente',
               type: 'customer',
               icon: <Users size={14} className="text-blue-500" />,
-              url: `/customers?search=${encodeURIComponent(c.name)}`
+              url: `/customers?search=${encodeURIComponent(c.name)}&openCustomer=${c.id}`
             }));
           })
           .catch(() => [])
@@ -83,7 +83,7 @@ export function GlobalSearch() {
               subtitle: p.internalCode || 'Producto',
               type: 'product',
               icon: <Package size={14} className="text-emerald-500" />,
-              url: `/catalog?search=${encodeURIComponent(p.name)}`
+              url: `/catalog?search=${encodeURIComponent(p.name)}&openProduct=${p.id}`
             }));
           })
           .catch(() => [])
@@ -100,7 +100,7 @@ export function GlobalSearch() {
               subtitle: `$${Number(s.totalAmount).toFixed(2)} - ${s.customer?.name || 'Varios'}`,
               type: 'sale',
               icon: <FileText size={14} className="text-amber-500" />,
-              url: `/sales`
+              url: `/sales?search=${s.id}&openSaleId=${s.id}`
             }));
           })
           .catch(() => [])

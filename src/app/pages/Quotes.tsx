@@ -1,14 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import logo from '../../assets/logo.png';
 import {
   Search, FileText, Eye, EyeOff, CheckCircle2, AlertCircle, Calendar as CalendarIcon, RefreshCcw, Filter, X,
   Mail, UserCog, Clock, Send, Plus, Banknote, CreditCard, Smartphone, Trash2, Truck as TruckIcon, Printer, PackageCheck, Edit3, Copy, MapPin
-, Store, Layers, Loader2, Lock, Ban, AlertTriangle, FileDown
+, Store, Layers, Loader2, Lock, Ban, AlertTriangle, FileDown, Tag as TagIcon
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { quotesService, QuoteResponse, CostAccessResponse } from '../services/quotes.service';
+import { quotesService, QuoteResponse, QuoteTag, CostAccessResponse } from '../services/quotes.service';
 import { CostAccessDialog } from '../components/quotes/CostAccessDialog';
 import { CancelQuoteDialog } from '../components/quotes/CancelQuoteDialog';
+import { QuoteTagSelector, QuoteTagBadge } from '../components/quotes/QuoteTagSelector';
 import { cashRegistersService } from '../services/cash-registers.service';
 import { CashRegister } from '../services/cash-shifts.service';
 import { toast } from 'sonner';
@@ -102,6 +103,34 @@ export function Quotes() {
   const dateFilter = searchParams.get('date') || '';
   const searchTerm = searchParams.get('search') || '';
   const showCancelled = searchParams.get('showCancelled') === 'true';
+  const tagFilter = searchParams.get('tagId') || '';
+
+  // Etiquetas personalizadas de cotizaciones
+  const [availableTags, setAvailableTags] = useState<QuoteTag[]>([]);
+  const [savingDetailTags, setSavingDetailTags] = useState(false);
+  const [confirmTagIds, setConfirmTagIds] = useState<number[]>([]);
+
+  const fetchAvailableTags = async () => {
+    try {
+      const list = await quotesService.getTags();
+      setAvailableTags(Array.isArray(list) ? list : []);
+    } catch {
+      // Silencioso si aún no está aplicada la migración o hay error de red puntual
+    }
+  };
+
+  const dynamicQuotesFilters = useMemo<FilterConfig[]>(() => {
+    const base = [...quotesFilters];
+    if (availableTags.length > 0) {
+      base.splice(2, 0, {
+        id: 'tagId',
+        label: 'Etiqueta',
+        type: 'category',
+        options: availableTags.map((t) => ({ label: t.name, value: String(t.id) })),
+      });
+    }
+    return base;
+  }, [availableTags]);
 
   const navigate = useNavigate();
 
@@ -159,6 +188,7 @@ export function Quotes() {
     requiresTransport: false,
     vehicleId: undefined as number | undefined,
     deliveryAddress: '',
+    tagIds: [] as number[],
   });
   const [productSearchCreate, setProductSearchCreate] = useState('');
   const [productResultsCreate, setProductResultsCreate] = useState<any[]>([]);
@@ -185,6 +215,7 @@ export function Quotes() {
 
   useEffect(() => {
     apiRequest<any>('/system-config').then(setSysConfig).catch(() => {});
+    fetchAvailableTags();
   }, []);
 
   useEffect(() => {
@@ -192,7 +223,7 @@ export function Quotes() {
       fetchQuotes();
     }, 300);
     return () => clearTimeout(timer);
-  }, [pagination.page, statusFilter, dateFilter, searchTerm, showCancelled]);
+  }, [pagination.page, statusFilter, dateFilter, searchTerm, showCancelled, tagFilter]);
 
   // --- Estados para Selección Múltiple y Acciones Masivas ---
   const [selectedQuoteIds, setSelectedQuoteIds] = useState<number[]>([]);
@@ -212,6 +243,7 @@ export function Quotes() {
       else filters.excludeCancelled = true;
       if (dateFilter) filters.startDate = dateFilter;
       if (searchTerm) filters.search = searchTerm;
+      if (tagFilter && !isNaN(Number(tagFilter))) filters.tagId = Number(tagFilter);
 
       const res = await quotesService.getQuotes(filters);
       setQuotes(res.data);
@@ -511,6 +543,36 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
     }
   };
 
+  const handleCopyProductList = (quote: QuoteResponse) => {
+    if (!quote.items || quote.items.length === 0) {
+      toast.error('La cotización no tiene productos');
+      return;
+    }
+    const clientName = quote.customer?.name || 'Consumidor Final';
+    const quoteNum = `#${quote.id.toString().padStart(6, '0')}`;
+    let text = `*LISTADO DE PRODUCTOS — COTIZACIÓN ${quoteNum}*\n`;
+    text += `*Cliente:* ${clientName}\n`;
+    if (quote.deliveryAddress) {
+      text += `*Entrega:* ${quote.deliveryAddress}\n`;
+    }
+    text += `*Fecha:* ${new Date(quote.createdAt).toLocaleDateString('es-SV')}\n`;
+    text += `----------------------------------------\n`;
+    quote.items.forEach((item, idx) => {
+      const prodName = item.customName || item.product?.name || 'Producto';
+      const unit = item.unitType ? `(${formatUnitLabel(item.unitType)})` : '';
+      const code = item.product?.internalCode ? `[${item.product.internalCode}] ` : '';
+      text += `${idx + 1}. *${item.quantity}* ${unit} — ${code}${prodName}\n`;
+    });
+    text += `----------------------------------------\n`;
+    text += `*Total Cotizado:* $${Number(quote.totalAmount).toFixed(2)}\n`;
+    text += `\n_Generado por Agroferr D'Campo_`;
+
+    navigator.clipboard.writeText(text);
+    toast.success('Listado de productos copiado al portapapeles', {
+      description: 'Listo para compartir por WhatsApp',
+    });
+  };
+
   const handleOpenConfirmModal = async (quote: QuoteResponse) => {
     let fullQuote = quote;
     if (!quote.items || quote.items.length === 0) {
@@ -521,6 +583,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
       }
     }
     setQuoteToConfirm(fullQuote);
+    setConfirmTagIds((fullQuote.tags || []).map((t) => t.tagId));
     setConfirmAllowNegativeStock(sysConfig?.allowNegativeStock ?? false);
     setSelectedPaymentMethod('EFECTIVO');
     setTransportData(fullQuote.requiresTransport ? {
@@ -539,6 +602,20 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
       if (active.length === 1) setSelectedCashRegisterId(active[0].id);
     } catch (e) {
       toast.error('Error al cargar las cajas disponibles');
+    }
+  };
+
+  const handleUpdateSelectedQuoteTags = async (tagIds: number[]) => {
+    if (!selectedQuote) return;
+    setSavingDetailTags(true);
+    try {
+      const updated = await quotesService.setQuoteTags(selectedQuote.id, tagIds);
+      setSelectedQuote(updated);
+      setQuotes((prev) => prev.map((q) => (q.id === updated.id ? { ...q, tags: updated.tags } : q)));
+    } catch (e: any) {
+      toast.error(e?.message || 'No se pudieron actualizar las etiquetas');
+    } finally {
+      setSavingDetailTags(false);
     }
   };
 
@@ -581,6 +658,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
       await quotesService.confirmQuote(quoteToConfirm.id, {
         paymentMethod: selectedPaymentMethod,
         allowNegativeStock: confirmAllowNegativeStock,
+        tagIds: confirmTagIds,
         ...(requiresCashRegister ? { cashRegisterId: selectedCashRegisterId! } : {}),
         ...(selectedPaymentMethod === 'CREDITO' ? {
           creditDays: effCreditDays,
@@ -662,6 +740,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
         vehicleId: newQuote.requiresTransport ? newQuote.vehicleId : undefined,
         deliveryAddress: newQuote.requiresTransport ? newQuote.deliveryAddress : undefined,
         deliveryAddressData: newQuote.requiresTransport ? (newQuote as any).deliveryAddressData : undefined,
+        tagIds: newQuote.tagIds.length > 0 ? newQuote.tagIds : undefined,
         items: newQuote.items.map(i => ({
           productId: i.productId,
           quantity: i.quantity,
@@ -670,7 +749,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
       });
       toast.success('Cotización creada exitosamente');
       setCreateQuoteModalOpen(false);
-      setNewQuote({ customerId: undefined, validDays: 7, notes: '', items: [], requiresTransport: false, vehicleId: undefined, deliveryAddress: '' });
+      setNewQuote({ customerId: undefined, validDays: 7, notes: '', items: [], requiresTransport: false, vehicleId: undefined, deliveryAddress: '', tagIds: [] });
       setSelectedCustomerCreate(null);
       setProductSearchCreate('');
       fetchQuotes();
@@ -811,7 +890,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
       </div>
 
       <div className="bg-[var(--card)] p-4 rounded-xl border border-[var(--border)] shadow-sm">
-        <SmartFilter config={quotesFilters} />
+        <SmartFilter config={dynamicQuotesFilters} />
       </div>
 
       <div className="rounded-xl border overflow-hidden shadow-sm bg-[var(--card)] border-[var(--border)] flex-1 flex flex-col min-h-0">
@@ -878,6 +957,13 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                       <span className="font-bold text-[var(--text-main)] block">
                         {quote.customer ? quote.customer.name : 'Consumidor Final'}
                       </span>
+                      {quote.tags && quote.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {quote.tags.map((qt) => (
+                            <QuoteTagBadge key={qt.id} tag={qt.tag} size="xs" />
+                          ))}
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell>
                       <span className="text-sm font-medium">
@@ -1118,22 +1204,46 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
         if (!open) hideCosts();
       }}>
         <DialogContent
-          className="flex flex-col p-0 overflow-hidden bg-[var(--card)] border-[var(--border)] sm:max-w-4xl w-full max-h-[90vh]"
+          className="flex flex-col p-0 overflow-hidden bg-[var(--card)] border-[var(--border)] w-[95vw] max-w-6xl sm:max-w-6xl max-h-[92vh]"
+          style={{ maxWidth: '1250px', width: '95vw' }}
         >
           {selectedQuote && (
             <>
-              <div className="p-6 border-b border-[var(--border)] bg-[var(--bg)]/50">
-                <div className="flex items-start gap-4">
-                  <div className="size-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                    <FileText size={24} />
+              <div className="p-5 border-b border-[var(--border)] bg-[var(--bg)]/50">
+                <div className="flex items-center justify-between gap-4 flex-wrap">
+                  <div className="flex items-center gap-3">
+                    <div className="size-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                      <FileText size={22} />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-black text-[var(--text-main)] uppercase tracking-wide">
+                        Detalle de Cotización
+                      </h2>
+                      <p className="text-xs font-mono text-[var(--text-sec)]">
+                        #{selectedQuote.id.toString().padStart(6, '0')}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h2 className="text-lg font-black text-[var(--text-main)] uppercase tracking-wide">
-                      Detalle de Cotización
-                    </h2>
-                    <p className="text-sm font-mono text-[var(--text-sec)]">
-                      #{selectedQuote.id.toString().padStart(6, '0')}
-                    </p>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleCopyProductList(selectedQuote)}
+                      className="font-bold text-xs gap-1.5 text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/10 cursor-pointer"
+                    >
+                      <Copy size={13} /> Copiar Listado WhatsApp
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => downloadQuotePdf(selectedQuote, sysConfig)}
+                      className="font-bold text-xs gap-1.5 cursor-pointer"
+                    >
+                      <Printer size={13} /> PDF
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -1174,6 +1284,29 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                     <p className="text-[10px] font-bold text-[var(--text-sec)] uppercase">Estado</p>
                     <div className="mt-1">{getStatusBadge(selectedQuote)}</div>
                   </div>
+                </div>
+
+                {/* Etiquetas personalizadas */}
+                <div className="bg-[var(--bg)] p-3.5 rounded-xl border border-[var(--border)] flex flex-col gap-2">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-[var(--text-sec)] uppercase tracking-wider">
+                    <TagIcon size={12} />
+                    <span>Etiquetas de Cotización</span>
+                  </div>
+                  <QuoteTagSelector
+                    availableTags={availableTags}
+                    selectedTagIds={(selectedQuote.tags || []).map((t) => t.tagId)}
+                    onChange={handleUpdateSelectedQuoteTags}
+                    onTagsCatalogChanged={async () => {
+                      await fetchAvailableTags();
+                      await fetchQuotes();
+                      if (selectedQuote) {
+                        const refreshed = await quotesService.getQuoteDetail(selectedQuote.id);
+                        setSelectedQuote(refreshed);
+                      }
+                    }}
+                    saving={savingDetailTags}
+                    buttonLabel="Añadir etiqueta"
+                  />
                 </div>
 
                 {selectedQuote.requiresTransport && (
@@ -1234,14 +1367,14 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                         const lineMargin = unitCost > 0 ? ((unitPrice - unitCost) / unitCost) * 100 : (unitPrice > 0 ? 100 : 0);
 
                         return (
-                          <TableRow key={item.id}>
-                            <TableCell className="font-bold">
+                          <TableRow key={item.id} className="hover:bg-[var(--bg)]/50 transition-colors">
+                            <TableCell className="py-2 px-3 font-bold text-xs">
                               {item.quantity}
                               {item.unitType && <span className="ml-1 text-[10px] font-bold text-[var(--text-sec)] uppercase">{formatUnitLabel(item.unitType)}</span>}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="py-2 px-3">
                               <div className="flex items-center gap-1.5">
-                                <div className="font-medium text-[var(--text-main)]">{item.customName || item.product?.name}</div>
+                                <div className="font-medium text-xs text-[var(--text-main)] truncate max-w-md">{item.customName || item.product?.name}</div>
                                 {item.product && <ProductDescriptionPopover product={item.product} />}
                               </div>
                               {item.product?.internalCode && (
@@ -1249,9 +1382,9 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                               )}
                             </TableCell>
                             {showMargin && (
-                              <TableCell className="text-right">
+                              <TableCell className="py-2 px-3 text-right">
                                 <div className="flex flex-col items-end">
-                                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                  <span className="font-bold text-xs text-emerald-600 dark:text-emerald-400">
                                     ${unitCost.toFixed(4)}
                                   </span>
                                   {isCustomCost && (
@@ -1266,7 +1399,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                               </TableCell>
                             )}
                             {showMargin && (
-                              <TableCell className="text-right">
+                              <TableCell className="py-2 px-3 text-right">
                                 <span className={cn(
                                   "font-bold text-xs px-1.5 py-0.5 rounded",
                                   lineMargin < 5 
@@ -1277,8 +1410,8 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                                 </span>
                               </TableCell>
                             )}
-                            <TableCell className="text-right">${unitPrice.toFixed(4)}</TableCell>
-                            <TableCell className="text-right font-black text-[var(--primary)]">${Number(item.totalPrice).toFixed(4)}</TableCell>
+                            <TableCell className="py-2 px-3 text-right text-xs font-semibold">${unitPrice.toFixed(4)}</TableCell>
+                            <TableCell className="py-2 px-3 text-right font-black text-xs text-[var(--primary)]">${Number(item.totalPrice).toFixed(4)}</TableCell>
                           </TableRow>
                         );
                       })}
@@ -1413,6 +1546,14 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                     className="font-bold text-emerald-600 border-emerald-500/40 hover:bg-emerald-500/10"
                   >
                     <FileDown size={16} className="mr-2 text-emerald-600" /> Descargar PDF
+                  </Button>
+                  <Button 
+                    type="button"
+                    variant="outline" 
+                    onClick={() => handleCopyProductList(selectedQuote)}
+                    className="font-bold text-emerald-600 border-emerald-500/40 hover:bg-emerald-500/10 cursor-pointer"
+                  >
+                    <Copy size={16} className="mr-2 text-emerald-600" /> Copiar Listado WhatsApp
                   </Button>
                   {selectedQuote.customer && (
                     <Button 
@@ -2204,6 +2345,26 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                 />
               </div>
             )}
+
+            {/* Etiquetas personalizadas al confirmar */}
+            <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 space-y-2">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-bold text-[var(--text-sec)] uppercase tracking-wider flex items-center gap-1.5">
+                  <TagIcon size={13} /> Etiquetas de Cotización (Opcional)
+                </Label>
+                <span className="text-[10px] text-[var(--text-sec)]">
+                  No modifica estados financieros
+                </span>
+              </div>
+              <QuoteTagSelector
+                availableTags={availableTags}
+                selectedTagIds={confirmTagIds}
+                onChange={setConfirmTagIds}
+                onTagsCatalogChanged={fetchAvailableTags}
+                disabled={!!confirmingId}
+                buttonLabel="Añadir etiqueta"
+              />
+            </div>
           </div>
 
           <DialogFooter className="pt-3 border-t border-[var(--border)] flex sm:justify-end gap-3">
@@ -2492,6 +2653,19 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                 </div>
               </div>
             )}
+
+            <div className="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] space-y-2">
+              <Label className="text-xs font-bold text-[var(--text-sec)] uppercase tracking-wider flex items-center gap-1.5">
+                <TagIcon size={13} /> Etiquetas (Opcional)
+              </Label>
+              <QuoteTagSelector
+                availableTags={availableTags}
+                selectedTagIds={newQuote.tagIds}
+                onChange={(ids) => setNewQuote((prev) => ({ ...prev, tagIds: ids }))}
+                onTagsCatalogChanged={fetchAvailableTags}
+                buttonLabel="Añadir etiqueta"
+              />
+            </div>
           </div>
           
           <DialogFooter className="p-6 border-t border-[var(--border)] bg-[var(--card)]">

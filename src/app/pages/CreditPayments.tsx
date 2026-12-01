@@ -284,6 +284,10 @@ export function CreditPayments() {
         allPayments={payments}
         open={!!selectedPaymentDetail}
         onOpenChange={(open) => !open && setSelectedPaymentDetail(null)}
+        onOpenInvoiceSaleId={(saleId: number) => {
+          setSelectedPaymentDetail(null);
+          navigate(`/sales?openSaleId=${saleId}`);
+        }}
       />
     </div>
   );

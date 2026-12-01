@@ -30,7 +30,7 @@ import {
   PlusCircle,
   Tag,
   Award,
-  Info,
+  Info as InfoIcon,
 } from "lucide-react";
 import { usePOSTabs } from "../hooks/usePOSTabs";
 import { format } from "date-fns";
@@ -54,7 +54,7 @@ import { Input } from "../components/ui/input";
 import { NumberInput } from "../components/ui/number-input";
 import { SafeTransferDialog } from "../components/safe/SafeTransferDialog";
 import { printSafePackageTicket } from "../utils/printSafeTicket";
-import { CustomerQuickCreate } from "../components/customers/CustomerQuickCreate";
+import { CustomerDialog } from "../components/customers/CustomerDialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import { cn } from "../components/ui/utils";
 import { useAuth } from "../context/AuthContext";
@@ -105,6 +105,41 @@ interface Product {
   unit: string;
   isUniversal?: boolean;
   isService?: boolean;
+  isCombo?: boolean;
+  combo?: {
+    id: number;
+    offerType?: 'OFERTA' | 'COMBO';
+    description?: string | null;
+    regularPrice: number;
+    promoPrice: number;
+    totalCost: number;
+    marginPercent: number;
+    validFrom?: string | null;
+    validUntil?: string | null;
+    validityStatus?: string;
+    virtualStock?: number;
+    items?: Array<{
+      id: number;
+      componentProductId: number;
+      productName?: string;
+      internalCode?: string | null;
+      quantity: number;
+      unitType?: string;
+      unitFactor?: number;
+      isBonus?: boolean;
+    }>;
+  } | null;
+  activeOffer?: {
+    comboId: number;
+    comboProductId: number;
+    name: string;
+    regularPrice: number;
+    promoPrice: number;
+    virtualStock: number;
+    maxQuantity?: number | null;
+    soldQuantity?: number;
+    validUntil?: string | null;
+  } | null;
   serviceType?: string;
   fixedCommission?: number | string;
   units?: {
@@ -1022,7 +1057,26 @@ export function POS() {
 
       setTotalPages(isSearch ? 1 : response.totalPages || 1);
 
-      const mapped = items.map((p: any) => {
+      const visibleItems = items.filter((p: any) => {
+        if (p.isCombo && p.combo) {
+          if (p.combo.validityStatus && p.combo.validityStatus !== "VIGENTE") {
+            return false;
+          }
+          // Ocultar oferta individual 1×1 porque ya aparece integrada en la tarjeta del producto original
+          if (
+            p.combo.offerType === "OFERTA" &&
+            Array.isArray(p.combo.items) &&
+            p.combo.items.length === 1 &&
+            Number(p.combo.items[0].quantity) === 1 &&
+            Number(p.combo.items[0].unitFactor || 1) === 1
+          ) {
+            return false;
+          }
+        }
+        return true;
+      });
+
+      const mapped = visibleItems.map((p: any) => {
         // Handle inventory differences: findAll flattens it, search keeps it as array
         const inv = Array.isArray(p.inventory) ? p.inventory[0] : p.inventory;
         // sellableStock excluye lotes ya vencidos (lo que realmente se puede vender por POS)
@@ -1047,7 +1101,11 @@ export function POS() {
         const mayoreoPrice = resolveByType("MAYOREO");
         const especialPrice = resolveByType("ESPECIAL");
 
+        const activeOffer = !p.isCombo && p.activeOffer ? p.activeOffer : null;
+        const effectivePrice = activeOffer ? Number(activeOffer.promoPrice) : Number(publicPrice);
+
         const priceOptions: PriceOption[] = [
+          ...(activeOffer ? [{ type: "OFERTA", label: "Oferta", price: Number(activeOffer.promoPrice) }] : []),
           { type: "PUBLICO", label: PRICE_TYPE_LABELS.PUBLICO, price: publicPrice },
           ...(mayoreoPrice !== null ? [{ type: "MAYOREO", label: PRICE_TYPE_LABELS.MAYOREO, price: mayoreoPrice }] : []),
           ...(especialPrice !== null ? [{ type: "ESPECIAL", label: PRICE_TYPE_LABELS.ESPECIAL, price: especialPrice }] : []),
@@ -1058,7 +1116,7 @@ export function POS() {
           internalCode: p.internalCode || p.barcode || "S/C",
           name: p.name,
           description: p.description || null,
-          price: Number(publicPrice),
+          price: effectivePrice,
           priceOptions,
           stock: Number(stockValue),
           category: p.category || { name: "General" },
@@ -1080,6 +1138,9 @@ export function POS() {
           activeIngredients: p.activeIngredients || null,
           technicalNotes: p.technicalNotes || null,
           technicalData: p.technicalData || null,
+          isCombo: Boolean(p.isCombo),
+          combo: p.combo || null,
+          activeOffer,
         };
       });
       setProducts(mapped);
@@ -1130,6 +1191,7 @@ export function POS() {
     const resolvedUnit = unitType || product.unit;
     const resolvedFactor = unitFactor || 1;
     const baseCashPrice = unitPrice || product.price;
+    const defaultPriceType = product.activeOffer && resolvedFactor === 1 ? "OFERTA" : "PUBLICO";
     const { activePrice } = resolveItemPriceByPayment(baseCashPrice, selectedPayment, isService);
 
     const existingCartItem = cart.find((i) => i.id === product.id);
@@ -1180,7 +1242,7 @@ export function POS() {
                   price: activePrice,
                   originalPrice: baseCashPrice,
                   cashPrice: baseCashPrice,
-                  priceType: "PUBLICO",
+                  priceType: defaultPriceType,
                 }
               ]
             };
@@ -1200,7 +1262,7 @@ export function POS() {
             price: activePrice,
             originalPrice: baseCashPrice,
             cashPrice: baseCashPrice,
-            priceType: "PUBLICO",
+            priceType: defaultPriceType,
           }
         ]
       }]);
@@ -1566,7 +1628,7 @@ export function POS() {
         dueDate: payments.some(p => p.paymentMethod === "CREDITO") && checkoutDueDate ? checkoutDueDate : undefined,
         items: cart.flatMap((i) =>
           i.selections.map((s) => ({
-            productId: i.id,
+            productId: s.priceType === "OFERTA" && i.activeOffer ? i.activeOffer.comboProductId : i.id,
             quantity: Number(s.quantity),
             unitPrice: Number(s.price),
             unitType: s.unitType,
@@ -2459,7 +2521,7 @@ ${paymentConditionHtml}
                                 className="size-5 rounded flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 shrink-0 transition-colors"
                                 title="Ficha Técnica (Agroservicio / Veterinaria)"
                               >
-                                <Info size={11} />
+                                <InfoIcon size={11} />
                               </button>
                             )}
                             <Badge
@@ -2491,9 +2553,70 @@ ${paymentConditionHtml}
                     <h3 className="w-full font-bold text-sm leading-tight text-[var(--text-main)] line-clamp-2 mb-0.5">
                       {product.name}
                     </h3>
-                    <p className="w-full text-[10px] font-mono text-[var(--text-sec)] mb-1">
-                      {product.internalCode}
-                    </p>
+                    <div className="w-full flex items-center gap-1.5 flex-wrap mb-1">
+                      <p className="text-[10px] font-mono text-[var(--text-sec)]">
+                        {product.internalCode}
+                      </p>
+                      {product.activeOffer && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/40 text-[9px] font-black"
+                          title={`Oferta vigente: ${product.activeOffer.name}${product.activeOffer.maxQuantity ? ` (quedan ${product.activeOffer.virtualStock} en oferta)` : ''}`}
+                        >
+                          <Tag size={9} />
+                          OFERTA{product.activeOffer.maxQuantity ? ` (${product.activeOffer.virtualStock})` : ''}
+                        </span>
+                      )}
+                      {product.isCombo && product.combo && (
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              onClick={(e) => e.stopPropagation()}
+                              className={cn(
+                                "inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9px] font-black cursor-pointer",
+                                product.combo.offerType === "OFERTA"
+                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25"
+                                  : "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
+                              )}
+                              title="Ver productos incluidos en esta promoción"
+                            >
+                              {product.combo.offerType === "OFERTA" ? (
+                                <><Tag size={9} /> OFERTA</>
+                              ) : (
+                                <><Layers size={9} /> COMBO ({product.combo.items?.length || 0})</>
+                              )}
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            className="w-72 p-3 bg-[var(--card)] border-[var(--border)] shadow-xl z-50"
+                            align="start"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <p className="text-xs font-black text-[var(--text-main)] mb-1 flex items-center gap-1.5">
+                              <Layers size={13} className="text-amber-500" />
+                              Contenido del Combo
+                            </p>
+                            {product.combo.description && (
+                              <p className="text-[11px] text-[var(--text-sec)] mb-2">{product.combo.description}</p>
+                            )}
+                            <div className="space-y-1 text-xs">
+                              {(product.combo.items || []).map((ci) => (
+                                <div key={ci.id} className="flex items-center justify-between gap-2">
+                                  <span className="truncate text-[var(--text-main)]">
+                                    <strong className="text-[var(--primary)]">{ci.quantity}×</strong> {ci.productName}
+                                  </span>
+                                  {ci.isBonus && (
+                                    <span className="text-[9px] px-1 py-0.5 rounded bg-amber-500/15 text-amber-600 font-bold shrink-0">
+                                      BONIF.
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+                      )}
+                    </div>
                     {product.expirationDate && (
                       <p className={cn(
                         "w-full text-[9px] font-bold mb-1 flex items-center gap-1",
@@ -2559,6 +2682,16 @@ ${paymentConditionHtml}
 
                     <div className="w-full mt-auto flex items-center justify-between pt-2 border-t border-[var(--border)]">
                       <div className="flex flex-col">
+                        {product.activeOffer && (
+                          <span className="text-[10px] font-semibold text-[var(--text-sec)] line-through leading-none">
+                            Normal: ${Number(product.priceOptions.find((o) => o.type === "PUBLICO")?.price ?? product.activeOffer.regularPrice).toFixed(2)}
+                          </span>
+                        )}
+                        {!product.activeOffer && product.isCombo && product.combo && product.combo.regularPrice > product.price && (
+                          <span className="text-[10px] font-semibold text-[var(--text-sec)] line-through leading-none">
+                            Normal: ${Number(product.combo.regularPrice).toFixed(2)}
+                          </span>
+                        )}
                         <span className="text-base font-black text-[var(--primary)]">
                           ${product.price.toFixed(4)} <span className="text-[10px] font-normal text-[var(--text-sec)]">/ {product.unit}</span>
                         </span>
@@ -2713,7 +2846,7 @@ ${paymentConditionHtml}
                             className="size-5 rounded flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 shrink-0 transition-colors"
                             title="Ficha Técnica (Agroservicio / Veterinaria)"
                           >
-                            <Info size={11} />
+                            <InfoIcon size={11} />
                           </button>
                         )}
                         <Button
@@ -2962,11 +3095,13 @@ ${paymentConditionHtml}
         </div>
       </div>
 
-      <CustomerQuickCreate
+      <CustomerDialog
         open={isQuickCreateOpen}
         onOpenChange={setIsQuickCreateOpen}
         onSuccess={(c) => {
-          setSelectedCustomer(c);
+          if (c) {
+            setSelectedCustomer(c);
+          }
           setCustomerSearch("");
         }}
       />

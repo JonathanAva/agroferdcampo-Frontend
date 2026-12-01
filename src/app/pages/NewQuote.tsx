@@ -25,7 +25,8 @@ import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { UnsavedChangesDialog } from "../components/ui/unsaved-changes-dialog";
 import { UNIVERSAL_PRODUCT_UNITS } from "../utils/universalProduct";
 import { CostAccessDialog } from "../components/quotes/CostAccessDialog";
-import type { CostAccessResponse } from "../services/quotes.service";
+import { QuoteTagSelector } from "../components/quotes/QuoteTagSelector";
+import type { CostAccessResponse, QuoteTag } from "../services/quotes.service";
 import { useAuth } from "../context/AuthContext";
 import { ProductFormDialog } from "../components/products/ProductFormDialog";
 import { ProductDescriptionPopover } from "../components/products/ProductDescriptionPopover";
@@ -150,6 +151,9 @@ export function NewQuote() {
         if (quote.customer) setSelectedCustomer(quote.customer as any);
         if (quote.validDays) setValidDays(quote.validDays);
         if (quote.notes) setNotes(quote.notes);
+        if (quote.tags && Array.isArray(quote.tags)) {
+          setQuoteTagIds(quote.tags.map((t) => t.tagId));
+        }
         if (quote.requiresTransport) {
           setTransportData({
             requiresTransport: true,
@@ -234,6 +238,21 @@ export function NewQuote() {
   // Quote State
   const [validDays, setValidDays] = useState<number | "">(15);
   const [notes, setNotes] = useState("");
+  const [availableQuoteTags, setAvailableQuoteTags] = useState<QuoteTag[]>([]);
+  const [quoteTagIds, setQuoteTagIds] = useState<number[]>([]);
+
+  const fetchAvailableQuoteTags = async () => {
+    try {
+      const list = await quotesService.getTags();
+      setAvailableQuoteTags(Array.isArray(list) ? list : []);
+    } catch {
+      // Silencioso si falla la carga inicial
+    }
+  };
+
+  useEffect(() => {
+    fetchAvailableQuoteTags();
+  }, []);
 
   // Customer State
   const [customerSearch, setCustomerSearch] = useState("");
@@ -975,6 +994,7 @@ export function NewQuote() {
         customerId: selectedCustomer?.id,
         validDays: Number(validDays),
         notes: notes || undefined,
+        tagIds: quoteTagIds,
         requiresTransport: transportData?.requiresTransport,
         isUrgent: transportData?.requiresTransport ? transportData.isUrgent : undefined,
         recipientName: transportData?.requiresTransport ? transportData.recipientName : undefined,
@@ -1008,6 +1028,7 @@ export function NewQuote() {
       setCart([]);
       setSelectedCustomer(null);
       setNotes("");
+      setQuoteTagIds([]);
       setJustSaved(true);
     } catch (e: any) {
       toast.error(e.message || "Error al crear la cotización");
@@ -1625,6 +1646,17 @@ export function NewQuote() {
                 </div>
               </div>
               <Input placeholder="Notas adicionales..." value={notes} onChange={e => setNotes(e.target.value)} className="h-9 text-sm bg-[var(--bg)]" />
+
+              <div className="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-[var(--text-sec)]">Etiquetas</Label>
+                <QuoteTagSelector
+                  availableTags={availableQuoteTags}
+                  selectedTagIds={quoteTagIds}
+                  onChange={setQuoteTagIds}
+                  onTagsCatalogChanged={fetchAvailableQuoteTags}
+                  buttonLabel="Añadir etiqueta"
+                />
+              </div>
               
               <div className="pt-2">
                 <TransportSelector
