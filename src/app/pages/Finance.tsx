@@ -11,6 +11,7 @@ import { VoidRecordDialog } from '../components/common/VoidRecordDialog';
 import { SafeBoxPanel } from '../components/safe/SafeBoxPanel';
 import { SafeTransferDialog } from '../components/safe/SafeTransferDialog';
 import { printSafePackageTicket } from '../utils/printSafeTicket';
+import { printCashMovementVoucher } from '../utils/printCashMovementVoucher';
 import { CashCycleManager } from '../components/cash/CashCycleManager';
 import { cashCyclesService, CashCycle, ActiveCycleInfo } from '../services/cash-cycles.service';
 import { pettyCashService, PettyCashStatus, PettyCashMovement, PettyCashReplenishment } from '../services/petty-cash.service';
@@ -833,14 +834,14 @@ export function Finance() {
                   <TableHead className="text-right">Saldo Anterior</TableHead>
                   <TableHead className="text-right">Ajuste</TableHead>
                   <TableHead className="text-right">Saldo Nuevo</TableHead>
-                  {canVoidRecords && <TableHead className="text-center w-24">Acciones</TableHead>}
+                  <TableHead className="text-center w-36">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {generalLoading ? (
-                  <TableRow><TableCell colSpan={canVoidRecords ? 7 : 6} className="text-center h-24">Cargando...</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={7} className="text-center h-24">Cargando...</TableCell></TableRow>
                 ) : generalMovements.length === 0 ? (
-                  <TableRow><TableCell colSpan={canVoidRecords ? 7 : 6} className="text-center h-24">No hay movimientos</TableCell></TableRow>
+                  <TableRow><TableCell colSpan={7} className="text-center h-24">No hay movimientos</TableCell></TableRow>
                 ) : (
                   generalMovements.map(m => {
                     const voided = m.status === 'ANULADO';
@@ -879,22 +880,61 @@ export function Finance() {
                       <TableCell className="text-right font-mono font-bold text-[var(--primary)]">
                         {Number(m.previousBalance || 0) === 0 && Number(m.newBalance || 0) === 0 ? '—' : `${Number(m.newBalance || 0).toFixed(4)}`}
                       </TableCell>
-                      {canVoidRecords && (
-                        <TableCell className="text-center">
-                          {!voided && (
+                      <TableCell className="text-center">
+                        <div className="flex items-center justify-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              const regName = m.cashRegisterId
+                                ? cashRegisters.find(r => r.id === m.cashRegisterId)?.name || `Caja #${m.cashRegisterId}`
+                                : (activeTab === 'general' ? 'Caja General' : cashRegisters.find(r => r.id.toString() === activeTab.replace('register_', ''))?.name || 'Caja General');
+
+                              const docRef = m.saleId
+                                ? `Venta #${m.saleId}`
+                                : m.creditPaymentId
+                                ? `Abono #${m.creditPaymentId}`
+                                : m.purchaseId
+                                ? `Compra #${m.purchaseId}`
+                                : m.reference || null;
+
+                              printCashMovementVoucher({
+                                id: m.id,
+                                type: m.type,
+                                category: m.category,
+                                amount: m.amount,
+                                description: m.description,
+                                date: m.date || m.createdAt,
+                                cashRegisterName: regName,
+                                userName: m.user?.fullName || user?.name,
+                                relatedPerson: m.reference || (m as any).purchase?.supplier?.name || null,
+                                paymentMethod: m.paymentMethod || 'EFECTIVO',
+                                documentRef: docRef,
+                                previousBalance: m.previousBalance,
+                                newBalance: m.newBalance,
+                              });
+                            }}
+                            className="h-8 px-2 text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white cursor-pointer"
+                            title="Reimprimir comprobante de movimiento"
+                          >
+                            <Printer size={14} className="mr-1 text-emerald-600" />
+                            <span className="text-xs font-bold">Voucher</span>
+                          </Button>
+
+                          {canVoidRecords && !voided && (
                             <Button
                               variant="ghost"
                               size="sm"
                               disabled={!!blocker}
                               title={blocker || 'Anular este movimiento'}
                               onClick={() => setVoidingEntry(m)}
-                              className="text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 disabled:opacity-40"
+                              className="h-8 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 disabled:opacity-40 cursor-pointer"
                             >
-                              <Ban size={14} className="mr-1" /> Anular
+                              <Ban size={14} />
                             </Button>
                           )}
-                        </TableCell>
-                      )}
+                        </div>
+                      </TableCell>
                     </TableRow>
                     );
                   })
@@ -969,6 +1009,7 @@ export function Finance() {
                           <TableHead className="text-right">Saldo Anterior</TableHead>
                           <TableHead className="text-right">Ajuste</TableHead>
                           <TableHead className="text-right">Saldo Nuevo</TableHead>
+                          <TableHead className="text-center w-28">Acciones</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -989,6 +1030,33 @@ export function Finance() {
                             </TableCell>
                             <TableCell className="text-right font-mono font-bold text-[var(--primary)]">
                               {Number(m.previousBalance || 0) === 0 && Number(m.newBalance || 0) === 0 ? '—' : `${Number(m.newBalance || 0).toFixed(4)}`}
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  printCashMovementVoucher({
+                                    id: m.id,
+                                    type: m.type,
+                                    category: m.type === 'INGRESO' ? 'REPOSICIÓN CAJA CHICA' : 'GASTO CAJA CHICA',
+                                    amount: m.amount,
+                                    description: m.description,
+                                    createdAt: m.createdAt,
+                                    cashRegisterName: 'Caja Chica',
+                                    userName: user?.name,
+                                    paymentMethod: 'EFECTIVO',
+                                    documentRef: m.receiptRef ? `Ref #${m.receiptRef}` : null,
+                                    previousBalance: m.previousBalance,
+                                    newBalance: m.newBalance,
+                                  });
+                                }}
+                                className="h-8 px-2 text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white cursor-pointer"
+                                title="Reimprimir comprobante / voucher"
+                              >
+                                <Printer size={14} className="mr-1 text-emerald-600" />
+                                <span className="text-xs font-bold">Voucher</span>
+                              </Button>
                             </TableCell>
                           </TableRow>
                         ))}

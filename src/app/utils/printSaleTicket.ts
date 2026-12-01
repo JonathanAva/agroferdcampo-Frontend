@@ -40,7 +40,7 @@ export function numerosALetras(n: number): string {
  * al momento de la venta). Se reutiliza para reimpresiones desde Historial de Ventas y
  * para el ticket de venta de cotizaciones ya confirmadas.
  */
-export async function printSaleTicket(saleOrPartial: SaleResponse, sysConfig: SystemConfigData | null): Promise<void> {
+export async function printSaleTicket(saleOrPartial: SaleResponse, sysConfig: SystemConfigData | null = null): Promise<void> {
   const sale = saleOrPartial.items ? saleOrPartial : await getSaleDetail(saleOrPartial.id);
 
   const fmt = (n: number) => `$${n.toFixed(2)}`;

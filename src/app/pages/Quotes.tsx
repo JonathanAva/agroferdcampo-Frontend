@@ -3,7 +3,7 @@ import logo from '../../assets/logo.png';
 import {
   Search, FileText, Eye, EyeOff, CheckCircle2, AlertCircle, Calendar as CalendarIcon, RefreshCcw, Filter, X,
   Mail, UserCog, Clock, Send, Plus, Banknote, CreditCard, Smartphone, Trash2, Truck as TruckIcon, Printer, PackageCheck, Edit3, Copy, MapPin
-, Store, Layers, Loader2, Lock, Ban, AlertTriangle
+, Store, Layers, Loader2, Lock, Ban, AlertTriangle, FileDown
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { quotesService, QuoteResponse, CostAccessResponse } from '../services/quotes.service';
@@ -41,7 +41,9 @@ import {
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { UnsavedChangesDialog } from '../components/ui/unsaved-changes-dialog';
 import { printSaleTicket as printSaleTicketUtil } from '../utils/printSaleTicket';
-import { printSaleInvoiceLetter, printQuoteLetter } from '../utils/printLetterDocuments';
+import { printSaleInvoiceLetter, printQuoteLetter, downloadQuotePdf } from '../utils/printLetterDocuments';
+import { CreditLimitDialog } from '../components/customers/CreditLimitDialog';
+import { CustomerDialog } from '../components/customers/CustomerDialog';
 import { Checkbox } from '../components/ui/checkbox';
 import { printSequentialQuoteTickets } from '../utils/printBatchDocuments';
 
@@ -140,6 +142,12 @@ export function Quotes() {
   const [selectedCashRegisterId, setSelectedCashRegisterId] = useState<number | null>(null);
   const [transportData, setTransportData] = useState<TransportData | null>(null);
   const [confirmAllowNegativeStock, setConfirmAllowNegativeStock] = useState<boolean>(false);
+  const [creditDaysTerm, setCreditDaysTerm] = useState<number>(30);
+  const [customCreditDays, setCustomCreditDays] = useState<string>('');
+  const [isCustomDays, setIsCustomDays] = useState<boolean>(false);
+  const [quickCreditDialogOpen, setQuickCreditDialogOpen] = useState<boolean>(false);
+  const [editingCustomerProfile, setEditingCustomerProfile] = useState<any | null>(null);
+  const [customerProfileDialogOpen, setCustomerProfileDialogOpen] = useState<boolean>(false);
 
   // --- Estados para Crear Cotización ---
   const [createQuoteModalOpen, setCreateQuoteModalOpen] = useState(false);
@@ -548,12 +556,36 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
         return;
       }
     }
+
+    if (selectedPaymentMethod === 'CREDITO') {
+      if (!quoteToConfirm.customerId) {
+        toast.error('Para confirmar una venta a crédito, la cotización debe tener un cliente asignado');
+        return;
+      }
+      const limit = Number(quoteToConfirm.customer?.creditLimit || 0);
+      if (limit <= 0) {
+        toast.error('Este cliente no posee crédito habilitado. Asígnale crédito antes de confirmar');
+        setQuickCreditDialogOpen(true);
+        return;
+      }
+      const days = isCustomDays ? Number(customCreditDays) : creditDaysTerm;
+      if (!days || days <= 0) {
+        toast.error('Debes definir un plazo válido en días para la venta a crédito');
+        return;
+      }
+    }
+
     setConfirmingId(quoteToConfirm.id);
     try {
+      const effCreditDays = isCustomDays ? Number(customCreditDays) : creditDaysTerm;
       await quotesService.confirmQuote(quoteToConfirm.id, {
         paymentMethod: selectedPaymentMethod,
         allowNegativeStock: confirmAllowNegativeStock,
         ...(requiresCashRegister ? { cashRegisterId: selectedCashRegisterId! } : {}),
+        ...(selectedPaymentMethod === 'CREDITO' ? {
+          creditDays: effCreditDays,
+          dueDate: new Date(Date.now() + effCreditDays * 86400000).toISOString(),
+        } : {}),
         ...(transportData && transportData.requiresTransport ? {
           requiresTransport: true,
           vehicleId: transportData.vehicleId,
@@ -913,6 +945,20 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                           <DropdownMenuItem onClick={() => printQuoteLetterDoc(quote)} className="font-bold cursor-pointer">
                             <FileText size={14} className="mr-2 text-blue-600" /> Imprimir Cotización (Carta)
                           </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={async () => {
+                              try {
+                                const fullQuote = await quotesService.getQuoteDetail(quote.id);
+                                downloadQuotePdf(fullQuote, sysConfig);
+                                toast.success(`Descargando Cotización #${quote.id.toString().padStart(6, '0')} en PDF`);
+                              } catch {
+                                toast.error('Error al generar el PDF de la cotización');
+                              }
+                            }}
+                            className="font-bold cursor-pointer text-emerald-600 focus:text-emerald-700"
+                          >
+                            <FileDown size={14} className="mr-2 text-emerald-600" /> Descargar en PDF
+                          </DropdownMenuItem>
                           {quote.status !== 'CONFIRMADA' && (
                             <DropdownMenuItem onClick={() => printQuote(quote)} className="font-bold cursor-pointer">
                               <Printer size={14} className="mr-2 text-blue-600" /> Imprimir Cotización (Ticket)
@@ -939,8 +985,30 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                                 className="font-bold cursor-pointer text-amber-600 focus:text-amber-700"
                               >
                                 <UserCog size={14} className="mr-2" />
-                                Editar Cliente
+                                Reasignar Cliente
                               </DropdownMenuItem>
+                              {quote.customer && (
+                                <DropdownMenuItem 
+                                  onClick={async () => {
+                                    const custId = quote.customer?.id || quote.customerId;
+                                    if (custId) {
+                                      try {
+                                        const full = await apiRequest(`/customers/${custId}`);
+                                        setEditingCustomerProfile(full);
+                                      } catch {
+                                        setEditingCustomerProfile(quote.customer);
+                                      }
+                                    } else {
+                                      setEditingCustomerProfile(quote.customer);
+                                    }
+                                    setCustomerProfileDialogOpen(true);
+                                  }} 
+                                  className="font-bold cursor-pointer text-blue-600 focus:text-blue-700"
+                                >
+                                  <UserCog size={14} className="mr-2" />
+                                  Editar perfil del cliente
+                                </DropdownMenuItem>
+                              )}
                               
                               {user?.roleId !== 4 && (
                                 <DropdownMenuItem 
@@ -1339,6 +1407,38 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                   <Button 
                     variant="outline" 
                     onClick={() => {
+                      downloadQuotePdf(selectedQuote, sysConfig);
+                      toast.success(`Descargando Cotización #${selectedQuote.id.toString().padStart(6, '0')} en PDF`);
+                    }}
+                    className="font-bold text-emerald-600 border-emerald-500/40 hover:bg-emerald-500/10"
+                  >
+                    <FileDown size={16} className="mr-2 text-emerald-600" /> Descargar PDF
+                  </Button>
+                  {selectedQuote.customer && (
+                    <Button 
+                      variant="outline" 
+                      onClick={async () => {
+                        const custId = selectedQuote.customer?.id || selectedQuote.customerId;
+                        if (custId) {
+                          try {
+                            const full = await apiRequest(`/customers/${custId}`);
+                            setEditingCustomerProfile(full);
+                          } catch {
+                            setEditingCustomerProfile(selectedQuote.customer);
+                          }
+                        } else {
+                          setEditingCustomerProfile(selectedQuote.customer);
+                        }
+                        setCustomerProfileDialogOpen(true);
+                      }}
+                      className="font-bold text-blue-600 border-blue-500/40 hover:bg-blue-500/10"
+                    >
+                      <UserCog size={16} className="mr-2 text-blue-600" /> Editar Perfil Cliente
+                    </Button>
+                  )}
+                  <Button 
+                    variant="outline" 
+                    onClick={() => {
                       handleOpenEmailModal(selectedQuote);
                       setDetailModalOpen(false);
                     }}
@@ -1354,7 +1454,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                     }}
                     className="font-bold"
                   >
-                    <UserCog size={16} className="mr-2 text-amber-600" /> Editar Cliente
+                    <UserCog size={16} className="mr-2 text-amber-600" /> Reasignar Cliente
                   </Button>
                   <Button 
                     variant="destructive" 
@@ -1777,6 +1877,103 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                   <span className="text-purple-800 dark:text-purple-300 font-medium">
                     Se registrará como pago pendiente con vencimiento fijo de 2 días. Requiere un cliente registrado.
                   </span>
+                </div>
+              )}
+
+              {selectedPaymentMethod === 'CREDITO' && (
+                <div className="mt-3 space-y-3">
+                  {Number(quoteToConfirm?.customer?.creditLimit || 0) <= 0 ? (
+                    <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 space-y-3">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="size-5 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-sm">
+                            Este cliente no posee crédito habilitado. ¿Desea asignarle crédito ahora?
+                          </p>
+                          <p className="text-xs text-amber-800 dark:text-amber-300/90 mt-0.5">
+                            Para confirmar la venta al crédito, el cliente debe tener una línea activa y un límite asignado.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex justify-end pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => setQuickCreditDialogOpen(true)}
+                          className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs gap-1.5 cursor-pointer"
+                        >
+                          <CreditCard size={14} /> Asignar Crédito Ahora
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--bg)]/50 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs font-bold uppercase tracking-wider text-[var(--text-sec)]">
+                          Plazo de Crédito (Requerido)
+                        </Label>
+                        <span className="text-[11px] font-bold text-emerald-600">
+                          Límite: ${Number(quoteToConfirm?.customer?.creditLimit || 0).toFixed(2)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {[3, 7, 15, 30].map((days) => (
+                          <button
+                            key={days}
+                            type="button"
+                            onClick={() => {
+                              setCreditDaysTerm(days);
+                              setIsCustomDays(false);
+                            }}
+                            className={cn(
+                              "py-2 px-3 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                              !isCustomDays && creditDaysTerm === days
+                                ? "border-[var(--primary)] bg-[var(--primary)] text-white shadow-sm ring-1 ring-[var(--primary)]"
+                                : "border-[var(--border)] bg-[var(--card)] text-[var(--text-main)] hover:border-[var(--primary)]/50"
+                            )}
+                          >
+                            {days} días
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setIsCustomDays(true)}
+                          className={cn(
+                            "py-2 px-3 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                            isCustomDays
+                              ? "border-[var(--primary)] bg-[var(--primary)] text-white shadow-sm ring-1 ring-[var(--primary)]"
+                              : "border-[var(--border)] bg-[var(--card)] text-[var(--text-main)] hover:border-[var(--primary)]/50"
+                          )}
+                        >
+                          Personalizado
+                        </button>
+                      </div>
+
+                      {isCustomDays && (
+                        <div className="pt-1 flex items-center gap-2">
+                          <Input
+                            type="number"
+                            min="1"
+                            placeholder="Número de días..."
+                            value={customCreditDays}
+                            onChange={(e) => setCustomCreditDays(e.target.value)}
+                            className="h-9 w-36 bg-[var(--card)] font-bold text-sm"
+                          />
+                          <span className="text-xs text-[var(--text-sec)]">días de plazo</span>
+                        </div>
+                      )}
+
+                      <div className="p-2.5 rounded-lg bg-[var(--card)] border border-[var(--border)] flex items-center justify-between text-xs">
+                        <span className="text-[var(--text-sec)] flex items-center gap-1.5">
+                          <CalendarIcon size={14} className="text-[var(--primary)]" /> Vencimiento calculado:
+                        </span>
+                        <span className="font-bold text-[var(--primary)] capitalize">
+                          {new Date(Date.now() + (isCustomDays ? (Number(customCreditDays) || 0) : creditDaysTerm) * 86400000).toLocaleDateString('es-SV', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2330,6 +2527,38 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
           fetchQuotes();
           if (selectedQuote && quoteToCancel && selectedQuote.id === quoteToCancel.id) {
             quotesService.getQuoteById(selectedQuote.id).then(setSelectedQuote).catch(() => {});
+          }
+        }}
+      />
+
+      <CreditLimitDialog
+        open={quickCreditDialogOpen}
+        onOpenChange={setQuickCreditDialogOpen}
+        customer={quoteToConfirm?.customer}
+        onSuccess={async () => {
+          toast.success('Línea de crédito activada correctamente');
+          if (quoteToConfirm) {
+            const refreshed = await quotesService.getQuoteDetail(quoteToConfirm.id);
+            setQuoteToConfirm(refreshed);
+          }
+          await fetchQuotes();
+        }}
+      />
+
+      <CustomerDialog
+        open={customerProfileDialogOpen}
+        onOpenChange={setCustomerProfileDialogOpen}
+        customer={editingCustomerProfile}
+        onSuccess={async () => {
+          toast.success('Perfil del cliente guardado exitosamente');
+          await fetchQuotes();
+          if (selectedQuote && editingCustomerProfile && selectedQuote.customerId === editingCustomerProfile.id) {
+            const refreshed = await quotesService.getQuoteDetail(selectedQuote.id);
+            setSelectedQuote(refreshed);
+          }
+          if (quoteToConfirm && editingCustomerProfile && quoteToConfirm.customerId === editingCustomerProfile.id) {
+            const refreshed = await quotesService.getQuoteDetail(quoteToConfirm.id);
+            setQuoteToConfirm(refreshed);
           }
         }}
       />

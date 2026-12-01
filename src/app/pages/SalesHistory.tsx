@@ -26,6 +26,7 @@ import {
   Printer,
   FileDown,
   ExternalLink,
+  UserCog,
 } from "lucide-react";
 import {
   getSalesHistory,
@@ -96,6 +97,7 @@ import { PaginationBar } from "../components/ui/pagination";
 import logoUrl from '../../assets/logo.png';
 import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { UnsavedChangesDialog } from "../components/ui/unsaved-changes-dialog";
+import { CustomerDialog } from "../components/customers/CustomerDialog";
 import { apiRequest } from "../config/api";
 import { SystemConfigData } from "./SystemConfig";
 import { printSaleTicket as printSaleTicketUtil } from "../utils/printSaleTicket";
@@ -216,6 +218,19 @@ export function SalesHistory() {
       .catch(() => {});
   }, []);
 
+  // Abrir automáticamente el detalle de la venta si se especifica en la URL
+  useEffect(() => {
+    const openSaleIdParam = searchParams.get("openSaleId") || searchParams.get("saleId");
+    if (openSaleIdParam && !isNaN(Number(openSaleIdParam))) {
+      getSaleDetail(Number(openSaleIdParam))
+        .then((s) => {
+          setSelectedSale(s);
+          setDetailModalOpen(true);
+        })
+        .catch(() => {});
+    }
+  }, [searchParams]);
+
   const statusFilter = searchParams.get("status") || "all";
   const paymentFilter = searchParams.get("paymentMethod") || "all";
   const dateFilter = searchParams.get("date") || "";
@@ -224,6 +239,8 @@ export function SalesHistory() {
   // Modales
   const [selectedSale, setSelectedSale] = useState<SaleResponse | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<any | null>(null);
+  const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
 
   // Void Modal
   const [voidModalOpen, setVoidModalOpen] = useState(false);
@@ -1479,6 +1496,29 @@ export function SalesHistory() {
                                 Ver Detalle
                               </DropdownMenuItem>
 
+                              {sale.customer && (
+                                <DropdownMenuItem
+                                  onClick={async () => {
+                                    const custId = sale.customer?.id || sale.customerId;
+                                    if (custId) {
+                                      try {
+                                        const full = await apiRequest(`/customers/${custId}`);
+                                        setEditingCustomer(full);
+                                      } catch {
+                                        setEditingCustomer(sale.customer);
+                                      }
+                                    } else {
+                                      setEditingCustomer(sale.customer);
+                                    }
+                                    setCustomerDialogOpen(true);
+                                  }}
+                                  className="font-bold text-blue-600 focus:text-blue-700 cursor-pointer"
+                                >
+                                  <UserCog size={14} className="mr-2 text-blue-600" />
+                                  Editar perfil del cliente
+                                </DropdownMenuItem>
+                              )}
+
                               {sale.status === "COMPLETADA" && (
                                 <DropdownMenuItem
                                   onClick={() => printSaleTicket(sale)}
@@ -2116,11 +2156,38 @@ export function SalesHistory() {
 
                       {/* RECEPTOR */}
                       <div className="space-y-4">
-                        <div className="flex items-center gap-2 border-b border-[var(--border)] pb-2">
-                          <User size={16} className="text-[var(--text-sec)]" />
-                          <h3 className="text-xs font-black text-[var(--text-sec)] uppercase tracking-widest">
-                            Receptor / Cliente
-                          </h3>
+                        <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
+                          <div className="flex items-center gap-2">
+                            <User size={16} className="text-[var(--text-sec)]" />
+                            <h3 className="text-xs font-black text-[var(--text-sec)] uppercase tracking-widest">
+                              Receptor / Cliente
+                            </h3>
+                          </div>
+                          {selectedSale.customer && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={async () => {
+                                const custId = selectedSale.customer?.id || selectedSale.customerId;
+                                if (custId) {
+                                  try {
+                                    const full = await apiRequest(`/customers/${custId}`);
+                                    setEditingCustomer(full);
+                                  } catch {
+                                    setEditingCustomer(selectedSale.customer);
+                                  }
+                                } else {
+                                  setEditingCustomer(selectedSale.customer);
+                                }
+                                setCustomerDialogOpen(true);
+                              }}
+                              className="h-6 px-2 text-[11px] font-bold text-blue-600 hover:text-blue-700 hover:bg-blue-500/10 gap-1 cursor-pointer"
+                              title="Editar perfil del cliente de esta venta"
+                            >
+                              <UserCog size={12} /> Editar Perfil
+                            </Button>
+                          )}
                         </div>
 
                         <div className="bg-[var(--bg)] rounded-xl border border-[var(--border)] p-4 space-y-4">
@@ -3277,6 +3344,22 @@ export function SalesHistory() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <CustomerDialog
+        open={customerDialogOpen}
+        onOpenChange={setCustomerDialogOpen}
+        customer={editingCustomer}
+        onSuccess={async () => {
+          toast.success("Perfil del cliente actualizado exitosamente");
+          await fetchSales();
+          if (selectedSale && editingCustomer && selectedSale.customerId === editingCustomer.id) {
+            try {
+              const refreshed = await getSaleDetail(selectedSale.id);
+              setSelectedSale(refreshed);
+            } catch {}
+          }
+        }}
+      />
 
       <UnsavedChangesDialog open={exitDialogOpen} onConfirm={confirmDiscard} onCancel={cancelDiscard} />
     </div>

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, History, Banknote, CreditCard, Smartphone, Package, Ban } from 'lucide-react';
+import { ArrowLeft, History, Banknote, CreditCard, Smartphone, Package, Ban, Printer, FileText, ExternalLink } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { VoidRecordDialog } from '../components/common/VoidRecordDialog';
+import { PaymentInvoiceDetailDialog } from '../components/credit/PaymentInvoiceDetailDialog';
+import { printPaymentVoucher } from '../utils/printPaymentVoucher';
 import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
@@ -54,6 +56,7 @@ export function CreditPayments() {
   const { user } = useAuth();
   const canVoid = !!user?.roleId && user.roleId <= 3;
   const [voidingPayment, setVoidingPayment] = useState<CreditPayment | null>(null);
+  const [selectedPaymentDetail, setSelectedPaymentDetail] = useState<CreditPayment | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -121,22 +124,23 @@ export function CreditPayments() {
               <TableRow>
                 <TableHead>Fecha de Pago</TableHead>
                 <TableHead>Cliente</TableHead>
+                <TableHead>Factura / Doc.</TableHead>
                 <TableHead>Método</TableHead>
                 <TableHead>Responsable</TableHead>
                 <TableHead className="text-right">Monto</TableHead>
-                {canVoid && <TableHead className="text-center w-24">Acciones</TableHead>}
+                <TableHead className="text-center w-40">Acciones</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading && payments.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={canVoid ? 6 : 5} className="h-32 text-center text-[var(--text-sec)] animate-pulse">
+                  <TableCell colSpan={7} className="h-32 text-center text-[var(--text-sec)] animate-pulse">
                     Cargando pagos...
                   </TableCell>
                 </TableRow>
               ) : payments.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={canVoid ? 6 : 5} className="h-32 text-center text-[var(--text-sec)] font-medium">
+                  <TableCell colSpan={7} className="h-32 text-center text-[var(--text-sec)] font-medium">
                     <div className="flex flex-col items-center gap-2">
                       <Package size={28} className="opacity-30" />
                       No se encontraron pagos con estos filtros
@@ -146,6 +150,9 @@ export function CreditPayments() {
               ) : (
                 payments.map(p => {
                   const voided = p.status === 'ANULADO';
+                  const docLabel = p.creditSale?.sale?.dteResponse?.numeroControl
+                    || (p.creditSale?.saleId ? `Venta #${p.creditSale.saleId}` : (p.creditSale?.id ? `Crédito #${p.creditSale.id}` : 'Cuenta corriente'));
+
                   return (
                   <TableRow key={p.id} className={cn("hover:bg-[var(--bg)]/30", voided && "opacity-60")}>
                     <TableCell className="text-sm">
@@ -167,6 +174,24 @@ export function CreditPayments() {
                         </span>
                       )}
                     </TableCell>
+                    <TableCell className="text-sm">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPaymentDetail(p)}
+                        className="text-left group flex flex-col gap-0.5 hover:opacity-80 cursor-pointer"
+                        title="Ver desglose completo de la factura asociada"
+                      >
+                        <span className="font-bold text-[var(--primary)] group-hover:underline flex items-center gap-1">
+                          <FileText size={13} className="shrink-0 text-[var(--primary)]" />
+                          {docLabel}
+                        </span>
+                        {p.creditSale?.status && (
+                          <span className="text-[10px] text-[var(--text-sec)]">
+                            Estado: <strong className="uppercase">{p.creditSale.status}</strong>
+                          </span>
+                        )}
+                      </button>
+                    </TableCell>
                     <TableCell>
                       <PaymentMethodBadge method={p.paymentMethod} />
                     </TableCell>
@@ -176,20 +201,43 @@ export function CreditPayments() {
                     <TableCell className={cn("text-right font-black", voided ? "line-through text-[var(--text-sec)]" : "text-emerald-600")}>
                       ${Number(p.amount).toFixed(4)}
                     </TableCell>
-                    {canVoid && (
-                      <TableCell className="text-center">
-                        {!voided && (
+                    <TableCell className="text-center">
+                      <div className="flex items-center justify-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => printPaymentVoucher(p)}
+                          className="h-8 px-2 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10 cursor-pointer"
+                          title="Reimprimir comprobante de abono"
+                        >
+                          <Printer size={14} className="mr-1" />
+                          <span className="text-xs font-bold">Recibo</span>
+                        </Button>
+
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setSelectedPaymentDetail(p)}
+                          className="h-8 px-2 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-500/10 cursor-pointer"
+                          title="Ver factura asociada y desglose"
+                        >
+                          <ExternalLink size={14} className="mr-1" />
+                          <span className="text-xs font-bold">Factura</span>
+                        </Button>
+
+                        {canVoid && !voided && (
                           <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => setVoidingPayment(p)}
-                            className="text-rose-600 hover:text-rose-700 hover:bg-rose-500/10"
+                            className="h-8 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-500/10 cursor-pointer"
+                            title="Anular abono"
                           >
-                            <Ban size={14} className="mr-1" /> Anular
+                            <Ban size={14} />
                           </Button>
                         )}
-                      </TableCell>
-                    )}
+                      </div>
+                    </TableCell>
                   </TableRow>
                   );
                 })
@@ -229,6 +277,13 @@ export function CreditPayments() {
           toast.success('Abono anulado');
           fetchPayments();
         }}
+      />
+
+      <PaymentInvoiceDetailDialog
+        payment={selectedPaymentDetail}
+        allPayments={payments}
+        open={!!selectedPaymentDetail}
+        onOpenChange={(open) => !open && setSelectedPaymentDetail(null)}
       />
     </div>
   );

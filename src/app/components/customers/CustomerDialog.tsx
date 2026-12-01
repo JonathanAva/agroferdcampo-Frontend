@@ -85,6 +85,38 @@ export function CustomerDialog({ open, onOpenChange, customer, onSuccess }: Cust
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer, open]);
 
+  // Si se abre para editar un cliente con ID, consultar siempre la ficha completa y actualizada
+  useEffect(() => {
+    if (open && customer?.id) {
+      apiRequest<any>(`/customers/${customer.id}`)
+        .then((fullCust) => {
+          if (fullCust) {
+            const loaded = {
+              customerType: fullCust.customerType || 'CONSUMIDOR_FINAL',
+              name: fullCust.name || '',
+              comercialName: fullCust.comercialName || '',
+              nit: fullCust.nit || '',
+              nrc: fullCust.nrc || '',
+              documentType: fullCust.documentType || '13',
+              documentNumber: fullCust.documentNumber || '',
+              phone: fullCust.phone || '',
+              email: fullCust.email || '',
+              department: fullCust.department || '',
+              municipality: fullCust.municipality || '',
+              district: fullCust.district || '',
+              addressComplement: fullCust.addressComplement || '',
+              activityCode: fullCust.activityCode || '',
+              activityDescription: fullCust.activityDescription || '',
+              creditLimit: Number(fullCust.creditLimit) || 0,
+            };
+            setFormData(loaded);
+            setInitialFormData(loaded);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [open, customer?.id]);
+
   const isDirty = open && JSON.stringify(formData) !== JSON.stringify(initialFormData);
   const { confirmExit, isOpen: exitDialogOpen, handleConfirm: confirmDiscard, handleCancel: cancelDiscard } = useUnsavedChangesGuard(isDirty);
 

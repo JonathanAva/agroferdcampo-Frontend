@@ -30,6 +30,7 @@ import {
   PlusCircle,
   Tag,
   Award,
+  Info,
 } from "lucide-react";
 import { usePOSTabs } from "../hooks/usePOSTabs";
 import { format } from "date-fns";
@@ -38,7 +39,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popove
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Calendar } from "../components/ui/calendar";
 import { apiRequest } from "../config/api";
-import { createSale, sendFacturaConsumidor, sendCreditoFiscal } from "../services/sales.service";
+import { createSale, sendFacturaConsumidor, sendCreditoFiscal, emitSaleDte } from "../services/sales.service";
 import { createPreSale, PreSaleTicket } from "../services/pre-sales.service";
 import { uploadsService } from "../services/uploads.service";
 import { cashShiftsService, CashShift, BillsBreakdown, CoinsBreakdown, OpenShiftPayload, CloseShiftPayload } from "../services/cash-shifts.service";
@@ -65,6 +66,8 @@ import { TransportSelector, TransportData, validateTransport } from "../componen
 import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { UnsavedChangesDialog } from "../components/ui/unsaved-changes-dialog";
 import { ProductDescriptionPopover } from "../components/products/ProductDescriptionPopover";
+import { ProductTechnicalSheetModal } from "../components/products/ProductTechnicalSheetModal";
+import { PostSaleQuickBar, DteQuickKind } from "../components/pos/PostSaleQuickBar";
 import { PaymentConfirmationDialog, PaymentConfirmationDetails } from "../components/ui/PaymentConfirmationDialog";
 
 // --- Types ---
@@ -111,6 +114,16 @@ interface Product {
     priceDetalle?: number;
     priceMayorista?: number;
   }[];
+  classification?: string | null;
+  chemicalFamily?: string | null;
+  agrochemicalType?: string | null;
+  formulation?: string | null;
+  dosage?: string | null;
+  veterinaryType?: string | null;
+  targetSpecies?: string | null;
+  activeIngredients?: string | null;
+  technicalNotes?: string | null;
+  technicalData?: any;
 }
 
 interface POSSubcategory {
@@ -299,6 +312,9 @@ export function POS() {
   // Desglose de costo por lote, consultado bajo demanda (no viene con la búsqueda) y cacheado por producto.
   const [costSummaryByProduct, setCostSummaryByProduct] = useState<Record<number, LotCostSummary[]>>({});
   const [loadingCostSummaryId, setLoadingCostSummaryId] = useState<number | null>(null);
+  const [technicalSheetProduct, setTechnicalSheetProduct] = useState<Product | null>(null);
+  const [technicalSheetOpen, setTechnicalSheetOpen] = useState(false);
+  const [recentCompletedSale, setRecentCompletedSale] = useState<any | null>(null);
   const [universalProduct, setUniversalProduct] = useState<Product | null>(null);
   const [showUniversalModal, setShowUniversalModal] = useState(false);
   const [universalForm, setUniversalForm] = useState({ nombre: "", medida: "UNIDAD", cantidad: "1", precio: "", costo: "" });
@@ -1054,6 +1070,16 @@ export function POS() {
           imageUrl: p.imageUrl || null,
           unit: p.unit,
           units: Array.isArray(p.units) ? p.units.map((u: any) => ({ ...u, factor: Number(u.factor) || 1, priceDetalle: u.priceDetalle != null ? Number(u.priceDetalle) : undefined, priceMayorista: u.priceMayorista != null ? Number(u.priceMayorista) : undefined })) : [],
+          classification: p.classification || null,
+          chemicalFamily: p.chemicalFamily || null,
+          agrochemicalType: p.agrochemicalType || null,
+          formulation: p.formulation || null,
+          dosage: p.dosage || null,
+          veterinaryType: p.veterinaryType || null,
+          targetSpecies: p.targetSpecies || null,
+          activeIngredients: p.activeIngredients || null,
+          technicalNotes: p.technicalNotes || null,
+          technicalData: p.technicalData || null,
         };
       });
       setProducts(mapped);
@@ -1566,6 +1592,7 @@ export function POS() {
 
       toast.success("Venta registrada exitosamente");
       printSaleReceipt(sale, paymentsUsed);
+      setRecentCompletedSale(sale);
       if (transportData?.requiresTransport) {
         toast.success('Albarán de entrega generado automáticamente', {
           description: transportData.deliveryAddress 
@@ -2415,6 +2442,26 @@ ${paymentConditionHtml}
                               </PopoverContent>
                             </Popover>
                             <ProductDescriptionPopover product={product} className="shrink-0" />
+                            {(product.classification === "AGROQUIMICO" ||
+                              product.classification === "VETERINARIO" ||
+                              !!product.agrochemicalType ||
+                              !!product.veterinaryType ||
+                              !!product.activeIngredients ||
+                              !!product.targetSpecies ||
+                              !!product.chemicalFamily) && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setTechnicalSheetProduct(product);
+                                  setTechnicalSheetOpen(true);
+                                }}
+                                className="size-5 rounded flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 shrink-0 transition-colors"
+                                title="Ficha Técnica (Agroservicio / Veterinaria)"
+                              >
+                                <Info size={11} />
+                              </button>
+                            )}
                             <Badge
                               variant={product.stock <= 0 ? "outline" : product.stock < 10 ? "destructive" : "secondary"}
                               className={cn(
@@ -2649,6 +2696,26 @@ ${paymentConditionHtml}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <ProductDescriptionPopover product={item} side="left" />
+                        {(item.classification === "AGROQUIMICO" ||
+                          item.classification === "VETERINARIO" ||
+                          !!item.agrochemicalType ||
+                          !!item.veterinaryType ||
+                          !!item.activeIngredients ||
+                          !!item.targetSpecies ||
+                          !!item.chemicalFamily) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTechnicalSheetProduct(item);
+                              setTechnicalSheetOpen(true);
+                            }}
+                            className="size-5 rounded flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 shrink-0 transition-colors"
+                            title="Ficha Técnica (Agroservicio / Veterinaria)"
+                          >
+                            <Info size={11} />
+                          </button>
+                        )}
                         <Button
                           variant="ghost"
                           size="icon"
@@ -4252,6 +4319,26 @@ ${paymentConditionHtml}
           {...confirmPaymentProps}
         />
       )}
+
+      <ProductTechnicalSheetModal
+        product={technicalSheetProduct}
+        open={technicalSheetOpen}
+        onOpenChange={setTechnicalSheetOpen}
+      />
+
+      <PostSaleQuickBar
+        sale={recentCompletedSale}
+        onDismiss={() => setRecentCompletedSale(null)}
+        onEmitDte={async (saleId, kind) => {
+          try {
+            await emitSaleDte(saleId, kind as any);
+            toast.success("DTE emitido exitosamente hacia Hacienda");
+          } catch (err: any) {
+            toast.error(err.message || "Error al emitir DTE en Hacienda");
+            throw err;
+          }
+        }}
+      />
     </div>
   );
 }

@@ -31,7 +31,7 @@ export interface PaymentConfirmationDetails {
   amount: number;
   paymentMethod: string; // Ej: "EFECTIVO", "TARJETA", "TRANSFERENCIA", "CREDITO", "MIXTO"
   relatedPerson?: string; // Ej: "Juan Pérez", "Distribuidora San Juan"
-  personRole?: "Cliente" | "Proveedor" | "Persona relacionada" | "Beneficiario" | "Usuario";
+  personRole?: "Cliente" | "Proveedor" | "Persona relacionada" | "Beneficiario" | "Usuario" | "Responsable";
   documentNumber?: string; // Ej: "Factura #1234", "Ticket #45", "Orden #89"
   cashRegisterOrAccount?: string; // Ej: "Caja Principal - Sucursal Central", "Caja Chica"
   notes?: string;

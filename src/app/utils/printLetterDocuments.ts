@@ -273,3 +273,43 @@ export function printQuoteLetter(quote: QuoteResponse, sysConfig: SystemConfigDa
     footerNote: `Esta cotización es válida hasta el ${validUntil ? validUntil.toLocaleDateString('es-SV') : '—'}. Los precios están sujetos a disponibilidad de inventario y pueden variar sin previo aviso.`,
   }, sysConfig));
 }
+
+/** Descarga directa / Generación de la cotización en PDF tamaño carta */
+export function downloadQuotePdf(quote: QuoteResponse, sysConfig: SystemConfigData | null) {
+  const customer: any = quote.customer || {};
+  const validUntil = quote.validUntil ? new Date(quote.validUntil) : null;
+  const statusLabel: Record<string, string> = {
+    PENDIENTE: 'Vigente', CONFIRMADA: 'Confirmada', EXPIRADA: 'Expirada', CANCELADA: 'Cancelada',
+  };
+
+  const docNumber = String(quote.id).padStart(6, '0');
+
+  printHtml(buildHtml({
+    title: 'Cotización',
+    number: docNumber,
+    date: new Date(quote.createdAt),
+    infoCards: [
+      { label: 'Válida hasta', value: validUntil ? validUntil.toLocaleDateString('es-SV') : 'Sin fecha', highlight: true },
+      { label: 'Atendido por', value: quote.user?.fullName || '-' },
+      { label: 'Estado', value: statusLabel[quote.status] || quote.status },
+    ],
+    customer: {
+      name: customer.name || 'Consumidor Final',
+      doc: customer.nit || customer.documentNumber || '',
+      phone: customer.phone || '',
+      email: customer.email || '',
+      address: customer.address || '',
+    },
+    lines: (quote.items || []).map((i) => ({
+      quantity: Number(i.quantity),
+      unit: i.unitType,
+      description: i.customName || i.product?.name || 'Producto',
+      code: i.product?.internalCode,
+      unitPrice: Number(i.unitPrice),
+      total: Number(i.totalPrice),
+    })),
+    total: Number(quote.totalAmount),
+    notes: (quote as any).notes || '',
+    footerNote: `Esta cotización es válida hasta el ${validUntil ? validUntil.toLocaleDateString('es-SV') : '—'}. Los precios están sujetos a disponibilidad de inventario y pueden variar sin previo aviso. Documento generado para descarga en PDF.`,
+  }, sysConfig));
+}

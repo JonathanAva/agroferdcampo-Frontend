@@ -19,7 +19,28 @@ export interface CreditPayment {
   createdAt: string;
   user?: { id?: number; fullName: string };
   customer?: { id: number; name: string };
-  creditSale?: { id: number; saleId?: number | null };
+  creditSale?: {
+    id: number;
+    saleId?: number | null;
+    originalAmount?: number | string | null;
+    remainingAmount?: number | string | null;
+    paidAmount?: number | string | null;
+    status?: string | null;
+    dueDate?: string | null;
+    notes?: string | null;
+    createdAt?: string | null;
+    sale?: {
+      id: number;
+      createdAt?: string;
+      totalAmount?: number | string;
+      status?: string;
+      dteResponse?: {
+        numeroControl?: string | null;
+        codigoGeneracion?: string | null;
+        estado?: string | null;
+      } | null;
+    } | null;
+  };
   /** ANULADO: el abono se conserva, pero su monto volvió al saldo del crédito */
   status?: 'ACTIVO' | 'ANULADO';
   voidedAt?: string | null;

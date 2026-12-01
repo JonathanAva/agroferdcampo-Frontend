@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import {
   Search, Plus, Minus, Trash2, ShoppingCart, User, CheckCircle2,
   X, ArrowLeft, Percent, Package, Loader2, Award, Tag, PlusCircle,
-  Calendar as CalendarIcon, Check, Edit3, Lock, EyeOff, FileText, AlertTriangle
+  Calendar as CalendarIcon, Check, Edit3, Lock, EyeOff, FileText, AlertTriangle, UserCog
 } from "lucide-react";
 import { apiRequest } from "../config/api";
 import { quotesService } from "../services/quotes.service";
@@ -13,6 +13,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { NumberInput } from "../components/ui/number-input";
 import { CustomerQuickCreate } from "../components/customers/CustomerQuickCreate";
+import { CustomerDialog } from "../components/customers/CustomerDialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent } from "../components/ui/popover";
 import { cn } from "../components/ui/utils";
@@ -239,6 +240,7 @@ export function NewQuote() {
   const [customerResults, setCustomerResults] = useState<Customer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
+  const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [searchingCustomer, setSearchingCustomer] = useState(false);
 
   // Transport State
@@ -1562,8 +1564,17 @@ export function NewQuote() {
                     <X size={14} />
                   </Button>
                   <p className="font-bold text-sm text-[var(--primary)] pr-6 truncate">{selectedCustomer.name}</p>
-                  <div className="flex gap-2 mt-1 flex-wrap">
+                  <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                     <Badge variant="outline" className="text-[10px] bg-white dark:bg-black/20 border-[var(--border)]">{selectedCustomer.customerType.replace('_', ' ')}</Badge>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setIsEditProfileOpen(true)}
+                      className="h-6 px-2 text-[11px] font-bold text-blue-600 hover:text-blue-700 hover:bg-blue-500/10 gap-1 cursor-pointer"
+                    >
+                      <UserCog size={12} /> Editar Perfil
+                    </Button>
                   </div>
                 </div>
               ) : (
@@ -2168,6 +2179,21 @@ export function NewQuote() {
       />
 
       <CustomerQuickCreate open={isQuickCreateOpen} onOpenChange={setIsQuickCreateOpen} onSuccess={(c) => setSelectedCustomer(c)} />
+
+      <CustomerDialog
+        open={isEditProfileOpen}
+        onOpenChange={setIsEditProfileOpen}
+        customer={selectedCustomer}
+        onSuccess={async () => {
+          toast.success("Perfil del cliente actualizado exitosamente");
+          if (selectedCustomer?.id) {
+            try {
+              const updated = await apiRequest<Customer>(`/customers/${selectedCustomer.id}`);
+              setSelectedCustomer(updated);
+            } catch {}
+          }
+        }}
+      />
 
       <ProductFormDialog
         open={newProductModalOpen}

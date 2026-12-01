@@ -204,6 +204,8 @@ export const quotesService = {
     deliveryAddressData?: any;
     scheduledAt?: string;
     allowNegativeStock?: boolean;
+    creditDays?: number;
+    dueDate?: string;
   }): Promise<any> => {
     return await apiRequest(`${BASE}/${id}/confirm`, {
       method: 'POST',

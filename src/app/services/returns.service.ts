@@ -42,6 +42,10 @@ export interface ReturnItemResponse {
   quantity: string | number;
   unitPrice: string | number;
   subtotal: string | number;
+  saleItem?: {
+    id: number;
+    customName?: string | null;
+  };
   product?: {
     id: number;
     name: string;
