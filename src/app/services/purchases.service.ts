@@ -245,7 +245,24 @@ export const purchasesService = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-  }
+  },
+
+  getLastProductCost: async (
+    productId: number,
+    supplierId?: number,
+  ): Promise<{
+    productId: number;
+    lastCost: number | null;
+    rawUnitCost: number | null;
+    unitType: string | null;
+    unitFactor: number;
+    source: string;
+    lastPurchaseDate: string | null;
+    supplierName: string | null;
+  }> => {
+    const qs = supplierId ? `?supplierId=${supplierId}` : '';
+    return await apiRequest(`/purchases/last-cost/${productId}${qs}`);
+  },
 };
 
 export const getSuppliers = async (name?: string, isActive?: string) => {

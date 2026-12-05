@@ -296,8 +296,9 @@ function InventoryList() {
   const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
   const [formLoading, setFormLoading] = useState(false);
 
-  // Lotes (trazabilidad de vencimiento)
+  // Lotes y capas de costo FIFO (trazabilidad de vencimiento y costos por capa)
   const [lots, setLots] = useState<Lot[]>([]);
+  const [costLayers, setCostLayers] = useState<Array<{ unitCost: number | null; quantity: number; oldestExpirationDate: string | null; firstReceivedAt: string }>>([]);
   const [loadingLots, setLoadingLots] = useState(false);
   const [editingLotId, setEditingLotId] = useState<number | null>(null);
   const [editExpirationDate, setEditExpirationDate] = useState("");
@@ -503,11 +504,18 @@ function InventoryList() {
   const fetchLots = async (productId: number) => {
     setLoadingLots(true);
     try {
-      const data = await apiRequest<Lot[]>(`/inventory/lots/${productId}`);
-      setLots(data || []);
+      const [lotsData, layersData] = await Promise.all([
+        apiRequest<Lot[]>(`/inventory/lots/${productId}`),
+        apiRequest<Array<{ unitCost: number | null; quantity: number; oldestExpirationDate: string | null; firstReceivedAt: string }>>(
+          `/inventory/lots/${productId}/cost-summary`,
+        ).catch(() => []),
+      ]);
+      setLots(lotsData || []);
+      setCostLayers(layersData || []);
     } catch (error: any) {
-      toast.error("Error al cargar los lotes");
+      toast.error("Error al cargar las capas de costo y lotes");
       setLots([]);
+      setCostLayers([]);
     } finally {
       setLoadingLots(false);
     }
@@ -1385,126 +1393,199 @@ function InventoryList() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal Ver Lotes / Vencimientos */}
+      {/* Modal Ver Capas de Costo y Lotes FIFO (#28 / #29) */}
       <Dialog open={isLotsOpen} onOpenChange={setIsLotsOpen}>
         <DialogContent
-          className="sm:max-w-lg w-full"
+          className="sm:max-w-2xl w-full max-h-[88vh] overflow-y-auto"
           style={{ backgroundColor: "var(--card)", borderColor: "var(--border)", color: "var(--text-main)" }}
         >
           <DialogHeader>
-            <DialogTitle className="text-xl font-black">Lotes y Vencimientos</DialogTitle>
+            <DialogTitle className="text-xl font-black">Capas de Costo y Lotes (FIFO)</DialogTitle>
             <DialogDescription>
-              {selectedItem?.product.name} — desglose del stock por lote de ingreso.
+              {selectedItem?.product.name} — las ventas consumen automáticamente primero la capa más antigua.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="py-4">
+          <div className="py-3 space-y-4">
             {loadingLots ? (
               <div className="flex items-center justify-center h-24 text-[var(--primary)] animate-pulse">
                 <CalendarClock size={28} />
               </div>
             ) : lots.length === 0 ? (
               <p className="text-sm text-center py-8" style={{ color: "var(--text-sec)" }}>
-                Este producto no tiene lotes registrados en esta sucursal.
+                Este producto no tiene lotes ni capas de costo registrados en esta sucursal.
               </p>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="text-xs">Cantidad</TableHead>
-                    <TableHead className="text-xs">Costo</TableHead>
-                    <TableHead className="text-xs">Vence</TableHead>
-                    <TableHead className="text-xs">Lote</TableHead>
-                    <TableHead className="text-xs text-center">Acción</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {lots.map((lot) =>
-                    editingLotId === lot.id ? (
-                      <TableRow key={lot.id}>
-                        <TableCell className="text-xs font-bold">
-                          {Number(lot.quantity)} {selectedItem?.product.unit}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {lot.unitCost != null ? `$${Number(lot.unitCost).toFixed(2)}` : "—"}
-                        </TableCell>
-                        <TableCell className="p-1">
-                          <Input
-                            type="date"
-                            value={editExpirationDate}
-                            onChange={(e) => setEditExpirationDate(e.target.value)}
-                            className="h-8 text-xs bg-[var(--card)]"
-                          />
-                        </TableCell>
-                        <TableCell className="p-1">
-                          <Input
-                            type="text"
-                            placeholder="Opcional"
-                            value={editLotCode}
-                            onChange={(e) => setEditLotCode(e.target.value)}
-                            className="h-8 text-xs bg-[var(--card)]"
-                          />
-                        </TableCell>
-                        <TableCell className="text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={handleSaveLotEdit}
-                              disabled={savingLot}
-                              className="h-7 w-7 text-emerald-500 hover:bg-emerald-50"
-                              title="Guardar"
-                            >
-                              <Check size={14} />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={cancelEditLot}
-                              disabled={savingLot}
-                              className="h-7 w-7 text-[var(--text-sec)]"
-                              title="Cancelar"
-                            >
-                              <X size={14} />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      <TableRow key={lot.id}>
-                        <TableCell className="text-xs font-bold">
-                          {Number(lot.quantity)} {selectedItem?.product.unit}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {lot.unitCost != null ? `$${Number(lot.unitCost).toFixed(2)}` : "—"}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {lot.expirationDate ? (
-                            <Badge variant={isLotExpired(lot) ? "destructive" : "outline"}>
-                              {new Date(lot.expirationDate).toLocaleDateString()}
-                              {isLotExpired(lot) ? " (vencido)" : ""}
-                            </Badge>
-                          ) : (
-                            <span className="opacity-50">Sin fecha</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-xs">{lot.lotCode || "—"}</TableCell>
-                        <TableCell className="text-center">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => startEditLot(lot)}
-                            className="h-7 w-7 text-[var(--primary)]"
-                            title="Editar fecha/lote"
+              <>
+                {/* Resumen por capas de costo sin tolerancia (#28) */}
+                {costLayers.length > 0 && (() => {
+                  const totalLayersQty = costLayers.reduce((acc, l) => acc + Number(l.quantity || 0), 0);
+                  const branchStock = Number(selectedItem?.quantity ?? 0);
+                  const matchesTotal = Math.abs(totalLayersQty - branchStock) < 0.001;
+                  return (
+                    <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="text-[11px] font-black uppercase tracking-wider text-[var(--text-sec)]">
+                          Existencias por Capas de Costo ({costLayers.length})
+                        </p>
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-bold">
+                            Total en capas: <strong className="text-[var(--primary)]">{totalLayersQty} {selectedItem?.product.unit}</strong>
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className={
+                              matchesTotal
+                                ? "text-[10px] font-bold bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
+                                : "text-[10px] font-bold bg-amber-500/10 text-amber-600 border-amber-500/30"
+                            }
                           >
-                            <Pencil size={14} />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  )}
-                </TableBody>
-              </Table>
+                            {matchesTotal ? "Coincide con inventario" : `Inventario: ${branchStock}`}
+                          </Badge>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {costLayers.map((layer, idx) => (
+                          <div
+                            key={`${layer.unitCost ?? 'null'}-${idx}`}
+                            className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${
+                              idx === 0
+                                ? "border-emerald-500/40 bg-emerald-500/10"
+                                : "border-[var(--border)] bg-[var(--card)]"
+                            }`}
+                          >
+                            <div>
+                              <span className="font-black text-[var(--text-main)]">
+                                {Number(layer.quantity)} {selectedItem?.product.unit}
+                              </span>
+                              <span className="mx-1.5 text-[var(--text-sec)]">→</span>
+                              <span className="font-black text-[var(--primary)]">
+                                {layer.unitCost != null ? `$${Number(layer.unitCost).toFixed(4).replace(/00$/, '')}` : "Sin costo"}
+                              </span>
+                            </div>
+                            <Badge
+                              variant="outline"
+                              className={
+                                idx === 0
+                                  ? "text-[9px] font-black bg-emerald-600 text-white border-emerald-600"
+                                  : "text-[9px] font-bold"
+                              }
+                            >
+                              {idx === 0 ? "FIFO #1 (Activa)" : `FIFO #${idx + 1}`}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="text-xs w-14">FIFO</TableHead>
+                      <TableHead className="text-xs">Cantidad</TableHead>
+                      <TableHead className="text-xs">Costo Unit.</TableHead>
+                      <TableHead className="text-xs">Vence</TableHead>
+                      <TableHead className="text-xs">Lote</TableHead>
+                      <TableHead className="text-xs text-center">Acción</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {lots.map((lot, idx) =>
+                      editingLotId === lot.id ? (
+                        <TableRow key={lot.id}>
+                          <TableCell className="text-[10px] font-black text-[var(--text-sec)]">#{idx + 1}</TableCell>
+                          <TableCell className="text-xs font-bold">
+                            {Number(lot.quantity)} {selectedItem?.product.unit}
+                          </TableCell>
+                          <TableCell className="text-xs font-bold">
+                            {lot.unitCost != null ? `$${Number(lot.unitCost).toFixed(4).replace(/00$/, '')}` : "—"}
+                          </TableCell>
+                          <TableCell className="p-1">
+                            <Input
+                              type="date"
+                              value={editExpirationDate}
+                              onChange={(e) => setEditExpirationDate(e.target.value)}
+                              className="h-8 text-xs bg-[var(--card)]"
+                            />
+                          </TableCell>
+                          <TableCell className="p-1">
+                            <Input
+                              type="text"
+                              placeholder="Opcional"
+                              value={editLotCode}
+                              onChange={(e) => setEditLotCode(e.target.value)}
+                              className="h-8 text-xs bg-[var(--card)]"
+                            />
+                          </TableCell>
+                          <TableCell className="text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={handleSaveLotEdit}
+                                disabled={savingLot}
+                                className="h-7 w-7 text-emerald-500 hover:bg-emerald-50"
+                                title="Guardar"
+                              >
+                                <Check size={14} />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={cancelEditLot}
+                                disabled={savingLot}
+                                className="h-7 w-7 text-[var(--text-sec)]"
+                                title="Cancelar"
+                              >
+                                <X size={14} />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        <TableRow key={lot.id}>
+                          <TableCell className="text-[10px] font-black">
+                            <Badge variant={idx === 0 ? "default" : "outline"} className="text-[9px] px-1.5">
+                              #{idx + 1}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs font-bold">
+                            {Number(lot.quantity)} {selectedItem?.product.unit}
+                          </TableCell>
+                          <TableCell className="text-xs font-bold text-[var(--primary)]">
+                            {lot.unitCost != null ? `$${Number(lot.unitCost).toFixed(4).replace(/00$/, '')}` : "—"}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {lot.expirationDate ? (
+                              <Badge variant={isLotExpired(lot) ? "destructive" : "outline"}>
+                                {new Date(lot.expirationDate).toLocaleDateString()}
+                                {isLotExpired(lot) ? " (vencido)" : ""}
+                              </Badge>
+                            ) : (
+                              <span className="opacity-50">Sin fecha</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs">{lot.lotCode || "—"}</TableCell>
+                          <TableCell className="text-center">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => startEditLot(lot)}
+                              className="h-7 w-7 text-[var(--primary)]"
+                              title="Editar fecha/lote"
+                            >
+                              <Pencil size={14} />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    )}
+                  </TableBody>
+                </Table>
+              </>
             )}
           </div>
 

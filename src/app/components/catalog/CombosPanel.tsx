@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   Edit3,
   Gift,
@@ -18,6 +19,7 @@ import { Card } from '../ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import {
   combosService,
+  ComboLifecycleStatus,
   ComboValidityStatus,
   ProductComboResponse,
 } from '../../services/combos.service';
@@ -30,25 +32,33 @@ interface CombosPanelProps {
 }
 
 const STATUS_META: Record<ComboValidityStatus, { label: string; className: string }> = {
+  BORRADOR: {
+    label: 'BORRADOR',
+    className: 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30',
+  },
   VIGENTE: {
-    label: 'VIGENTE',
+    label: 'ACTIVA',
     className: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
   },
   PROGRAMADO: {
-    label: 'PROGRAMADO',
+    label: 'PROGRAMADA',
     className: 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30',
   },
   VENCIDO: {
-    label: 'VENCIDO',
+    label: 'VENCIDA',
     className: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
   },
   AGOTADO: {
-    label: 'AGOTADO (CUPO)',
+    label: 'AGOTADA (CUPO)',
     className: 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30',
   },
   INACTIVO: {
-    label: 'INACTIVO',
+    label: 'INACTIVA',
     className: 'bg-slate-500/15 text-slate-500 border-slate-500/30',
+  },
+  FINALIZADA: {
+    label: 'FINALIZADA',
+    className: 'bg-zinc-600/20 text-zinc-500 dark:text-zinc-400 border-zinc-500/40',
   },
 };
 
@@ -86,10 +96,10 @@ export function CombosPanel({ canManage, onChanged }: CombosPanelProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, statusFilter, typeFilter]);
 
-  const handleToggle = async (combo: ProductComboResponse) => {
+  const handleStatusChange = async (combo: ProductComboResponse, nextStatus: ComboLifecycleStatus) => {
     try {
-      await combosService.toggleActive(combo.id, !combo.isActive);
-      toast.success(combo.isActive ? 'Oferta desactivada' : 'Oferta activada');
+      await combosService.updateStatus(combo.id, nextStatus);
+      toast.success(`Estado actualizado a ${nextStatus}`);
       await loadCombos();
       onChanged?.();
     } catch (err: any) {
@@ -141,11 +151,13 @@ export function CombosPanel({ canManage, onChanged }: CombosPanelProps) {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">Todos los estados</SelectItem>
-              <SelectItem value="VIGENTE">Vigentes</SelectItem>
-              <SelectItem value="PROGRAMADO">Programados</SelectItem>
-              <SelectItem value="VENCIDO">Vencidos</SelectItem>
-              <SelectItem value="AGOTADO">Agotados</SelectItem>
-              <SelectItem value="INACTIVO">Inactivos</SelectItem>
+              <SelectItem value="BORRADOR">Borradores</SelectItem>
+              <SelectItem value="VIGENTE">Activas / Vigentes</SelectItem>
+              <SelectItem value="PROGRAMADO">Programadas</SelectItem>
+              <SelectItem value="INACTIVA">Inactivas</SelectItem>
+              <SelectItem value="FINALIZADA">Finalizadas</SelectItem>
+              <SelectItem value="VENCIDO">Vencidas</SelectItem>
+              <SelectItem value="AGOTADO">Agotadas</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -243,6 +255,11 @@ export function CombosPanel({ canManage, onChanged }: CombosPanelProps) {
                       >
                         Disponibles: {c.virtualStock}
                       </Badge>
+                      {c.limitingComponent && c.items.length > 1 && (
+                        <span className="text-[10px] text-[var(--text-sec)] text-right max-w-[180px] truncate" title={`Limitado por ${c.limitingComponent.productName} (${c.limitingComponent.availableStock} ${c.limitingComponent.unit})`}>
+                          Limita: <strong>{c.limitingComponent.productName}</strong>
+                        </span>
+                      )}
                       {c.maxQuantity !== null && c.maxQuantity !== undefined && (
                         <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
                           Cupo promo: {c.soldQuantity ?? 0} / {c.maxQuantity} vendidos
@@ -255,13 +272,29 @@ export function CombosPanel({ canManage, onChanged }: CombosPanelProps) {
                     <p className="text-xs text-[var(--text-sec)]">{c.description}</p>
                   )}
 
+                  {c.shortages && c.shortages.length > 0 && (
+                    <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 flex items-start gap-2 text-[11px] text-rose-700 dark:text-rose-300">
+                      <AlertTriangle size={14} className="shrink-0 mt-0.5 text-rose-600" />
+                      <div className="space-y-0.5">
+                        <p className="font-black">Faltantes en inventario:</p>
+                        {c.shortages.map((s) => (
+                          <p key={s.productId} className="leading-tight">
+                            <strong>{s.productName}</strong>: stock {s.availableStock} {s.unit} (requiere {s.requiredPerCombo}; faltan <strong>{s.missingForOne}</strong>)
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Componentes incluidos */}
                   <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)]/50 p-2.5 space-y-1.5">
                     <p className="text-[10px] font-black uppercase tracking-wider text-[var(--text-sec)] flex items-center gap-1">
                       <Package size={11} /> Componentes ({c.items.length})
                     </p>
                     <div className="space-y-1">
-                      {c.items.map((it) => (
+                      {c.items.map((it) => {
+                        const isShort = it.possibleCombos !== undefined && it.possibleCombos !== null && it.possibleCombos <= 0;
+                        return (
                         <div
                           key={it.id}
                           className="flex items-center justify-between gap-2 text-xs"
@@ -275,15 +308,19 @@ export function CombosPanel({ canManage, onChanged }: CombosPanelProps) {
                             </span>
                             {it.isBonus && (
                               <Badge className="text-[9px] bg-amber-500/15 text-amber-600 border border-amber-500/30 font-bold gap-0.5 shrink-0">
-                                <Gift size={9} /> Bonificación
+                                <Gift size={9} /> Bonificación · $0.00
                               </Badge>
                             )}
                           </div>
-                          <span className="text-[10px] text-[var(--text-sec)] shrink-0">
+                          <span className={`text-[10px] shrink-0 ${isShort ? 'text-rose-600 font-bold' : 'text-[var(--text-sec)]'}`}>
                             Stock: <strong>{it.availableStock ?? 0}</strong>
+                            {it.isLimiting && c.items.length > 1 && (
+                              <span className="ml-1 text-indigo-600 dark:text-indigo-400 font-bold">· Limita</span>
+                            )}
                           </span>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -315,34 +352,46 @@ export function CombosPanel({ canManage, onChanged }: CombosPanelProps) {
                 </div>
 
                 {canManage && (
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border)]">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleToggle(c)}
-                      className="h-7 text-xs font-bold gap-1"
-                    >
-                      <Power size={12} /> {c.isActive ? 'Desactivar' : 'Activar'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setEditingCombo(c);
-                        setDialogOpen(true);
-                      }}
-                      className="h-7 text-xs font-bold gap-1 text-blue-600 border-blue-500/30 hover:bg-blue-500/10"
-                    >
-                      <Edit3 size={12} /> Editar
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleDelete(c)}
-                      className="h-7 text-xs font-bold gap-1 text-rose-600 hover:bg-rose-500/10"
-                    >
-                      <Trash2 size={12} />
-                    </Button>
+                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border)] flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <Power size={12} className="text-[var(--text-sec)]" />
+                      <Select
+                        value={c.status || (c.isActive ? 'ACTIVA' : 'INACTIVA')}
+                        onValueChange={(val) => handleStatusChange(c, val as ComboLifecycleStatus)}
+                      >
+                        <SelectTrigger className="h-7 w-32 text-[11px] font-bold bg-[var(--bg)]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="BORRADOR">BORRADOR</SelectItem>
+                          <SelectItem value="ACTIVA">ACTIVA</SelectItem>
+                          <SelectItem value="INACTIVA">INACTIVA</SelectItem>
+                          <SelectItem value="FINALIZADA">FINALIZADA</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditingCombo(c);
+                          setDialogOpen(true);
+                        }}
+                        className="h-7 text-xs font-bold gap-1 text-blue-600 border-blue-500/30 hover:bg-blue-500/10"
+                      >
+                        <Edit3 size={12} /> Editar
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleDelete(c)}
+                        className="h-7 text-xs font-bold gap-1 text-rose-600 hover:bg-rose-500/10"
+                        title="Eliminar (o finalizar si ya tiene ventas registradas)"
+                      >
+                        <Trash2 size={12} />
+                      </Button>
+                    </div>
                   </div>
                 )}
               </Card>

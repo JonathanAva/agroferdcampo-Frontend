@@ -100,7 +100,7 @@ import { UnsavedChangesDialog } from "../components/ui/unsaved-changes-dialog";
 import { CustomerDialog } from "../components/customers/CustomerDialog";
 import { apiRequest } from "../config/api";
 import { SystemConfigData } from "./SystemConfig";
-import { printSaleTicket as printSaleTicketUtil } from "../utils/printSaleTicket";
+import { printSaleTicket as printSaleTicketUtil, formatSaleItemName, formatComboBonusLinesHtml } from "../utils/printSaleTicket";
 import { Checkbox } from "../components/ui/checkbox";
 import {
   printSequentialSaleTickets,
@@ -1218,7 +1218,7 @@ export function SalesHistory() {
             ${items.map((item) => `
               <tr>
                 <td class="text-sm text-gray">${item.product?.id || '-'}</td>
-                <td class="font-bold">${item.customName || item.product?.name || 'Producto Desconocido'}</td>
+                <td class="font-bold">${formatSaleItemName(item as any) || 'Producto Desconocido'}${formatComboBonusLinesHtml(item)}</td>
                 <td class="center font-black text-lg">${Number(item.quantity)}</td>
                 <td class="right">${formatMoney(item.unitPrice)}</td>
                 <td class="right font-bold">${formatMoney(item.totalPrice)}</td>
@@ -2263,7 +2263,7 @@ export function SalesHistory() {
                                 <TableCell>
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <p className="font-bold text-[var(--text-main)] uppercase">
-                                      {item.customName || item.product?.name}
+                                      {formatSaleItemName(item as any)}
                                     </p>
                                     {(item as any).comboSnapshot && (
                                       <Badge
@@ -2298,7 +2298,7 @@ export function SalesHistory() {
                                       {(item as any).comboSnapshot.items.map((ci: any, cIdx: number) => (
                                         <p key={cIdx} className="leading-tight">
                                           • <strong className="text-[var(--text-main)]">{ci.totalQuantityDeducted}</strong> {ci.unitType || ''} — {ci.productName}
-                                          {ci.isBonus ? ' (Bonificación)' : ''}
+                                          {ci.isBonus ? ' (Bonificación · $0.00)' : ''}
                                         </p>
                                       ))}
                                     </div>

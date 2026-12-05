@@ -28,7 +28,7 @@ import {
   TrendingUp,
   Tag,
 } from 'lucide-react';
-import { ComboOfferType, combosService, ProductComboResponse } from '../../services/combos.service';
+import { ComboLifecycleStatus, ComboOfferType, combosService, ProductComboResponse } from '../../services/combos.service';
 import { searchProducts } from '../../services/sales.service';
 import { toast } from 'sonner';
 
@@ -99,7 +99,7 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
   const [validFrom, setValidFrom] = useState('');
   const [validUntil, setValidUntil] = useState('');
   const [maxQuantity, setMaxQuantity] = useState('');
-  const [isActive, setIsActive] = useState(true);
+  const [status, setStatus] = useState<ComboLifecycleStatus>('ACTIVA');
   const [items, setItems] = useState<EditableComboItem[]>([]);
 
   // Buscador de productos componentes
@@ -132,7 +132,7 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
         setValidFrom(toLocalDateInput(combo.validFrom));
         setValidUntil(toLocalDateInput(combo.validUntil));
         setMaxQuantity(combo.maxQuantity !== null && combo.maxQuantity !== undefined ? String(combo.maxQuantity) : '');
-        setIsActive(combo.isActive);
+        setStatus(combo.status || (combo.isActive ? 'ACTIVA' : 'INACTIVA'));
         setItems(
           (combo.items || []).map((i) => {
             const baseUnit = i.componentProduct?.unit || 'UNIDAD';
@@ -168,7 +168,7 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
         setValidFrom('');
         setValidUntil('');
         setMaxQuantity('');
-        setIsActive(true);
+        setStatus('ACTIVA');
         setItems([]);
       }
       setSearchQuery('');
@@ -290,24 +290,99 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
     setItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
-  // Cálculos financieros y stock virtual en tiempo real
+  // Cálculos financieros y stock virtual en tiempo real (agrupando por producto componente)
   const metrics = useMemo(() => {
     let totalCost = 0;
+    let bonusCostTotal = 0;
     let regularPrice = 0;
     let minVirtual = Number.POSITIVE_INFINITY;
     let hasTracked = false;
 
+    const aggregated = new Map<
+      number,
+      {
+        productId: number;
+        productName: string;
+        unit: string;
+        availableStock: number;
+        requiredPerCombo: number;
+        isBonusOnly: boolean;
+      }
+    >();
+
     for (const it of items) {
       const qty = Math.max(0, Number(it.quantity) || 0);
       const factor = Math.max(0.01, Number(it.unitFactor) || 1);
-      totalCost += qty * factor * (Number(it.unitCost) || 0);
-      if (!it.isBonus) {
+      const lineCost = qty * factor * (Number(it.unitCost) || 0);
+      totalCost += lineCost;
+      if (it.isBonus) {
+        bonusCostTotal += lineCost;
+      } else {
         regularPrice += qty * factor * (Number(it.regularUnitPrice) || 0);
       }
+
       if (it.trackStock && qty > 0) {
         hasTracked = true;
-        const possible = Math.floor(Math.max(0, it.availableStock) / (qty * factor));
-        if (possible < minVirtual) minVirtual = possible;
+        const perCombo = qty * factor;
+        const prev = aggregated.get(it.componentProductId);
+        if (prev) {
+          prev.requiredPerCombo += perCombo;
+          prev.isBonusOnly = prev.isBonusOnly && Boolean(it.isBonus);
+        } else {
+          aggregated.set(it.componentProductId, {
+            productId: it.componentProductId,
+            productName: it.productName,
+            unit: it.baseUnit || 'UNIDAD',
+            availableStock: Math.max(0, Number(it.availableStock) || 0),
+            requiredPerCombo: perCombo,
+            isBonusOnly: Boolean(it.isBonus),
+          });
+        }
+      }
+    }
+
+    let limitingComponent: {
+      productId: number;
+      productName: string;
+      unit: string;
+      availableStock: number;
+      requiredPerCombo: number;
+      possibleCombos: number;
+      missingForOne: number;
+      isBonus: boolean;
+    } | null = null;
+    const shortages: Array<{
+      productId: number;
+      productName: string;
+      unit: string;
+      availableStock: number;
+      requiredPerCombo: number;
+      possibleCombos: number;
+      missingForOne: number;
+      isBonus: boolean;
+    }> = [];
+    const perProductPossible = new Map<number, number>();
+
+    for (const entry of aggregated.values()) {
+      const possible = Math.floor(entry.availableStock / entry.requiredPerCombo);
+      const missingForOne = Math.max(0, Number((entry.requiredPerCombo - entry.availableStock).toFixed(4)));
+      perProductPossible.set(entry.productId, possible);
+      const detail = {
+        productId: entry.productId,
+        productName: entry.productName,
+        unit: entry.unit,
+        availableStock: entry.availableStock,
+        requiredPerCombo: Number(entry.requiredPerCombo.toFixed(4)),
+        possibleCombos: possible,
+        missingForOne,
+        isBonus: entry.isBonusOnly,
+      };
+      if (possible < minVirtual) {
+        minVirtual = possible;
+        limitingComponent = detail;
+      }
+      if (possible <= 0) {
+        shortages.push(detail);
       }
     }
 
@@ -324,6 +399,7 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
 
     return {
       totalCost,
+      bonusCostTotal,
       regularPrice,
       promo,
       profit,
@@ -333,6 +409,9 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
       componentVirtualStock,
       remainingQuota,
       virtualStock,
+      limitingComponent,
+      shortages,
+      perProductPossible,
     };
   }, [items, promoPrice, maxQuantity, combo]);
 
@@ -378,7 +457,8 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
         validFrom: validFrom ? new Date(`${validFrom}T00:00:00`).toISOString() : null,
         validUntil: validUntil ? new Date(`${validUntil}T23:59:59`).toISOString() : null,
         maxQuantity: parsedMaxQty,
-        isActive,
+        status,
+        isActive: status === 'ACTIVA',
         items: items.map((it) => ({
           componentProductId: it.componentProductId,
           quantity: Number(it.quantity),
@@ -428,11 +508,21 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <Label htmlFor="combo-active" className="text-xs font-bold">
-                Activa
+            <div className="flex items-center gap-2 shrink-0">
+              <Label htmlFor="combo-status" className="text-xs font-bold text-[var(--text-sec)]">
+                Estado:
               </Label>
-              <Switch id="combo-active" checked={isActive} onCheckedChange={setIsActive} />
+              <Select value={status} onValueChange={(v) => setStatus(v as ComboLifecycleStatus)}>
+                <SelectTrigger id="combo-status" className="h-8 w-36 text-xs font-black bg-[var(--card)]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="BORRADOR">BORRADOR</SelectItem>
+                  <SelectItem value="ACTIVA">ACTIVA</SelectItem>
+                  <SelectItem value="INACTIVA">INACTIVA</SelectItem>
+                  <SelectItem value="FINALIZADA">FINALIZADA</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </DialogHeader>
@@ -648,19 +738,41 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
                     </TableCell>
                   </TableRow>
                 ) : (
-                  items.map((it, idx) => (
-                    <TableRow key={`${it.componentProductId}-${it.unitType}-${it.isBonus}-${idx}`}>
+                  items.map((it, idx) => {
+                    const possibleForItem = metrics.perProductPossible.get(it.componentProductId);
+                    const isShort = it.trackStock && possibleForItem !== undefined && possibleForItem <= 0;
+                    const isLimiting =
+                      metrics.limitingComponent !== null &&
+                      metrics.limitingComponent.productId === it.componentProductId;
+                    return (
+                    <TableRow
+                      key={`${it.componentProductId}-${it.unitType}-${it.isBonus}-${idx}`}
+                      className={isShort ? 'bg-rose-500/5' : undefined}
+                    >
                       <TableCell className="py-2">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-xs text-[var(--text-main)]">{it.productName}</span>
                           {it.isBonus && (
                             <Badge className="text-[9px] bg-amber-500/15 text-amber-600 border border-amber-500/30 font-bold">
-                              BONIFICACIÓN
+                              BONIFICACIÓN ($0.00)
                             </Badge>
                           )}
+                          {isShort ? (
+                            <Badge className="text-[9px] bg-rose-500/15 text-rose-600 border border-rose-500/30 font-bold">
+                              SIN STOCK SUFICIENTE
+                            </Badge>
+                          ) : isLimiting && items.length > 1 ? (
+                            <Badge className="text-[9px] bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 font-bold">
+                              LIMITA DISPONIBILIDAD
+                            </Badge>
+                          ) : null}
                         </div>
                         <span className="text-[10px] text-[var(--text-sec)]">
-                          {it.internalCode || 'S/C'} • Stock sucursal: <strong>{it.availableStock}</strong> {it.baseUnit}
+                          {it.internalCode || 'S/C'} • Stock sucursal:{' '}
+                          <strong className={isShort ? 'text-rose-600' : undefined}>{it.availableStock}</strong> {it.baseUnit}
+                          {possibleForItem !== undefined && (
+                            <> • Alcanza para <strong>{possibleForItem}</strong></>
+                          )}
                         </span>
                       </TableCell>
                       <TableCell className="py-2">
@@ -716,15 +828,20 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
                         />
                       </TableCell>
                       <TableCell className="py-2">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          disabled={it.isBonus}
-                          value={it.isBonus ? 0 : it.regularUnitPrice}
-                          onChange={(e) => updateItemField(idx, { regularUnitPrice: Number(e.target.value) })}
-                          className="h-8 text-right text-xs bg-[var(--bg)]"
-                        />
+                        {it.isBonus ? (
+                          <div className="h-8 rounded-md border border-amber-500/30 bg-amber-500/10 flex items-center justify-center text-[11px] font-black text-amber-700 dark:text-amber-400">
+                            $0.00
+                          </div>
+                        ) : (
+                          <Input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={it.regularUnitPrice}
+                            onChange={(e) => updateItemField(idx, { regularUnitPrice: Number(e.target.value) })}
+                            className="h-8 text-right text-xs bg-[var(--bg)]"
+                          />
+                        )}
                       </TableCell>
                       <TableCell className="py-2 text-center">
                         <Switch
@@ -747,7 +864,8 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
                         </Button>
                       </TableCell>
                     </TableRow>
-                  ))
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
@@ -758,7 +876,11 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
             <div>
               <span className="text-[10px] font-bold uppercase text-[var(--text-sec)] block">Costo Total</span>
               <p className="text-lg font-black text-[var(--text-main)]">${metrics.totalCost.toFixed(2)}</p>
-              <span className="text-[10px] text-[var(--text-sec)]">Incluye bonificaciones</span>
+              <span className="text-[10px] text-[var(--text-sec)]">
+                {metrics.bonusCostTotal > 0
+                  ? `Incluye $${metrics.bonusCostTotal.toFixed(2)} bonificado`
+                  : 'Incluye bonificaciones'}
+              </span>
             </div>
 
             <div>
@@ -815,18 +937,36 @@ export function ComboDialog({ open, onOpenChange, combo, onSuccess }: ComboDialo
               <span className="text-[10px] font-bold uppercase text-[var(--text-sec)] block">
                 Disponibilidad Virtual
               </span>
-              <p className="text-lg font-black text-indigo-600 dark:text-indigo-400">
+              <p className={`text-lg font-black ${metrics.virtualStock === 0 && items.length > 0 ? 'text-rose-600' : 'text-indigo-600 dark:text-indigo-400'}`}>
                 {items.length > 0
                   ? `${metrics.virtualStock} ${offerType === 'OFERTA' ? 'ofertas' : 'combos'}`
                   : '—'}
               </p>
-              <span className="text-[10px] text-[var(--text-sec)]">
+              <span className="text-[10px] text-[var(--text-sec)] block leading-tight">
                 {metrics.remainingQuota !== null && metrics.remainingQuota < metrics.componentVirtualStock
                   ? `Tope promo (${metrics.componentVirtualStock} en stock)`
-                  : 'Calculado del stock real'}
+                  : metrics.limitingComponent
+                    ? `Limitado por: ${metrics.limitingComponent.productName}`
+                    : 'Calculado del stock real'}
               </span>
             </div>
           </div>
+
+          {metrics.shortages.length > 0 && (
+            <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300 font-semibold">
+              <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-600" />
+              <div className="space-y-1">
+                <p className="font-black">Faltantes detectados — No hay existencia suficiente para armar ni 1 {offerType === 'OFERTA' ? 'oferta' : 'combo'}:</p>
+                <ul className="list-disc pl-4 space-y-0.5 font-medium">
+                  {metrics.shortages.map((s) => (
+                    <li key={s.productId}>
+                      <strong>{s.productName}</strong>: hay {s.availableStock} {s.unit}, se requieren {s.requiredPerCombo} {s.unit} (faltan <strong>{s.missingForOne} {s.unit}</strong>).
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
 
           {metrics.promo > 0 && metrics.profit < 0 && (
             <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-500/10 flex items-center gap-2 text-xs text-rose-600 font-semibold">

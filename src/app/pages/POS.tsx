@@ -54,6 +54,7 @@ import { Input } from "../components/ui/input";
 import { NumberInput } from "../components/ui/number-input";
 import { SafeTransferDialog } from "../components/safe/SafeTransferDialog";
 import { printSafePackageTicket } from "../utils/printSafeTicket";
+import { formatSaleItemName, formatComboBonusLinesHtml } from "../utils/printSaleTicket";
 import { CustomerDialog } from "../components/customers/CustomerDialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import { cn } from "../components/ui/utils";
@@ -1857,7 +1858,7 @@ ${companyPhone ? `<div class="center">Tel: ${companyPhone}</div>` : ""}
     ${ticket.items.map(i => `<tr>
       <td><span style="display:inline-block;width:11px;height:11px;border:1.5px solid #000;vertical-align:middle"></span></td>
       <td>${Number(i.quantity)}</td>
-      <td>${i.product?.name || ""}</td>
+      <td>${formatSaleItemName(i as any)}</td>
       <td class="tr">${fmt(Number(i.unitPrice))}</td>
       <td class="tr">${fmt(Number(i.totalPrice))}</td>
     </tr>`).join("")}
@@ -1979,7 +1980,7 @@ ${companyPhone ? `<div class="center">Tel: ${companyPhone}</div>` : ""}
     ${(sale.items || []).map((i: any) => `<tr>
       <td><span style="display:inline-block;width:11px;height:11px;border:1.5px solid #000;vertical-align:middle"></span></td>
       <td>${Number(i.quantity)}</td>
-      <td>${i.customName || i.product?.name || ""}</td>
+      <td>${formatSaleItemName(i)}${formatComboBonusLinesHtml(i)}</td>
       <td class="tr">${fmt(Number(i.unitPrice))}</td>
       <td class="tr">${fmt(Number(i.totalPrice))}</td>
     </tr>`).join("")}

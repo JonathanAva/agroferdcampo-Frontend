@@ -80,6 +80,10 @@ interface CatalogProduct {
   barcode?: string;
   description?: string;
   costPrice?: number | string;
+  baseCostPrice?: number | string | null;
+  costIncludesVat?: boolean;
+  costIncludesRetention?: boolean;
+  costTaxMode?: "BASE" | "COMPOUND";
   unit: string;
   trackStock: boolean;
   isUniversal?: boolean;
@@ -210,6 +214,10 @@ const productSchema = z.object({
   supplierIds: z.array(z.string()),
   expirationDate: z.string(),
   costPrice: z.string(),
+  baseCostPrice: z.string().optional(),
+  costIncludesVat: z.boolean().optional(),
+  costIncludesRetention: z.boolean().optional(),
+  costTaxMode: z.enum(["BASE", "COMPOUND"]).optional(),
   trackStock: z.boolean(),
   isUniversal: z.boolean(),
   isService: z.boolean().optional(),
@@ -387,6 +395,10 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
       supplierIds: [],
       expirationDate: "",
       costPrice: "",
+      baseCostPrice: "",
+      costIncludesVat: false,
+      costIncludesRetention: false,
+      costTaxMode: "BASE",
       trackStock: true,
       isUniversal: false,
       isService: false,
@@ -489,6 +501,43 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
     handleConfirm: confirmDiscard,
     handleCancel: cancelDiscard,
   } = useUnsavedChangesGuard(isDirty);
+
+  const [vatRate, setVatRate] = useState<number>(0.13);
+
+  useEffect(() => {
+    apiRequest<{ vatRate?: number | string }>("/system-config")
+      .then((cfg) => {
+        if (cfg?.vatRate !== undefined && cfg?.vatRate !== null && !isNaN(Number(cfg.vatRate))) {
+          setVatRate(Number(cfg.vatRate));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const watchBaseCostPrice = watch("baseCostPrice") || "";
+  const watchCostIncludesVat = Boolean(watch("costIncludesVat"));
+  const watchCostIncludesRetention = Boolean(watch("costIncludesRetention"));
+  const watchCostTaxMode = (watch("costTaxMode") || "BASE") as "BASE" | "COMPOUND";
+
+  const computedCostBreakdown = useMemo(() => {
+    const base = parseFloat(watchBaseCostPrice);
+    if (!Number.isFinite(base) || base <= 0) {
+      return { base: 0, vatAmount: 0, retentionAmount: 0, finalCost: 0 };
+    }
+    const vatAmount = watchCostIncludesVat ? base * vatRate : 0;
+    const retentionBase =
+      watchCostIncludesVat && watchCostIncludesRetention && watchCostTaxMode === "COMPOUND"
+        ? base + vatAmount
+        : base;
+    const retentionAmount = watchCostIncludesRetention ? retentionBase * 0.01 : 0;
+    const finalCost = Number((base + vatAmount + retentionAmount).toFixed(4));
+    return {
+      base,
+      vatAmount: Number(vatAmount.toFixed(4)),
+      retentionAmount: Number(retentionAmount.toFixed(4)),
+      finalCost,
+    };
+  }, [watchBaseCostPrice, watchCostIncludesVat, watchCostIncludesRetention, watchCostTaxMode, vatRate]);
 
   // Si cambia la búsqueda o categoría, reiniciamos a la página 1
   useEffect(() => {
@@ -681,6 +730,13 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
         supplierIds: product.suppliers?.map((s) => String(s.supplierId)) || [],
         expirationDate: "",
         costPrice: product.costPrice?.toString() || "",
+        baseCostPrice:
+          product.baseCostPrice !== null && product.baseCostPrice !== undefined
+            ? String(product.baseCostPrice)
+            : product.costPrice?.toString() || "",
+        costIncludesVat: Boolean(product.costIncludesVat),
+        costIncludesRetention: Boolean(product.costIncludesRetention),
+        costTaxMode: product.costTaxMode === "COMPOUND" ? "COMPOUND" : "BASE",
         trackStock: isServ ? false : product.trackStock,
         isUniversal: product.isUniversal || false,
         isService: isServ,
@@ -733,6 +789,10 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
         supplierIds: [],
         expirationDate: "",
         costPrice: "",
+        baseCostPrice: "",
+        costIncludesVat: false,
+        costIncludesRetention: false,
+        costTaxMode: "BASE",
         trackStock: true,
         isUniversal: false,
         isService: false,
@@ -799,6 +859,13 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
       supplierIds: product.suppliers?.map((s) => String(s.supplierId)) || [],
       expirationDate: "",
       costPrice: product.costPrice?.toString() || "",
+      baseCostPrice:
+        product.baseCostPrice !== null && product.baseCostPrice !== undefined
+          ? String(product.baseCostPrice)
+          : product.costPrice?.toString() || "",
+      costIncludesVat: Boolean(product.costIncludesVat),
+      costIncludesRetention: Boolean(product.costIncludesRetention),
+      costTaxMode: product.costTaxMode === "COMPOUND" ? "COMPOUND" : "BASE",
       trackStock: isServ ? false : product.trackStock,
       isUniversal: false,
       isService: isServ,
@@ -878,7 +945,19 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
       brandId: isServ ? null : (data.brandId ? Number(data.brandId) : null),
       tagIds: isServ ? [] : data.tagIds.map(Number),
       supplierIds: isServ ? [] : (data.supplierIds || []).map(Number),
-      costPrice: isServ ? null : (data.costPrice ? Number(data.costPrice) : null),
+      baseCostPrice: isServ
+        ? null
+        : data.baseCostPrice !== undefined && data.baseCostPrice !== ""
+          ? Number(data.baseCostPrice)
+          : null,
+      costIncludesVat: isServ ? false : Boolean(data.costIncludesVat),
+      costIncludesRetention: isServ ? false : Boolean(data.costIncludesRetention),
+      costTaxMode: isServ ? "BASE" : (data.costTaxMode === "COMPOUND" ? "COMPOUND" : "BASE"),
+      costPrice: isServ
+        ? null
+        : data.baseCostPrice !== undefined && data.baseCostPrice !== ""
+          ? computedCostBreakdown.finalCost
+          : null,
       internalCode: data.internalCode?.trim() || undefined,
       barcode: isServ ? undefined : (data.barcode?.trim() || undefined),
       description: data.description?.trim() || undefined,
@@ -1689,894 +1768,1001 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
               </div>
             ) : (
               /* PRODUCTO ALMACENABLE (ESTÁNDAR, AGROQUÍMICO O VETERINARIO) */
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
-                {/* Columna Izquierda: Información Básica y de Almacén */}
-                <div className="space-y-6">
-                  <div className="p-6 rounded-xl border border-[var(--border)] space-y-6 bg-transparent">
-                    <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
-                      Códigos y Categorización
-                    </p>
+              <div className="space-y-6">
+                {/* BLOQUE SUPERIOR: INFORMACIÓN GENERAL (2 COLUMNAS BALANCEADAS — #24) */}
+                <div className="p-6 rounded-2xl border border-[var(--border)] bg-transparent space-y-5">
+                  <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
+                    Información General
+                  </p>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 [&>div]:min-w-0">
-                      <div className="space-y-2">
-                        <Label className="text-sm font-bold">
-                          Código Interno
-                        </Label>
-                        <Input
-                          {...register("internalCode")}
-                          placeholder="FERT-001"
-                          className="h-11 rounded-xl bg-[var(--card)]"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-sm font-bold">
-                          Código de Barras
-                        </Label>
-                        <Input
-                          {...register("barcode")}
-                          placeholder="7501234567890"
-                          className="h-11 rounded-xl bg-[var(--card)]"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-sm font-bold">
-                          Unidad <span className="text-red-500">*</span>
-                        </Label>
-                        <Select
-                          value={watch("unit")}
-                          onValueChange={(v) => setValue("unit", v)}
-                        >
-                          <SelectTrigger className="h-11 rounded-xl bg-[var(--card)]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {UNITS.map((u) => (
-                              <SelectItem key={u} value={u}>
-                                {u?.replace("_", " ")}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 [&>div]:min-w-0">
-                      <div className="space-y-2">
-                        <Label className="text-sm font-bold">Categoría</Label>
-                        <Select
-                          value={watch("categoryId")}
-                          onValueChange={(v) => setValue("categoryId", v)}
-                        >
-                          <SelectTrigger className="h-11 rounded-xl bg-[var(--card)]">
-                            <SelectValue placeholder="Sin categoría" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {categories.map((c) => (
-                              <SelectItem key={c.id} value={String(c.id)}>
-                                {c.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-sm font-bold">Subcategoría</Label>
-                        <Select
-                          value={watch("subcategoryId")}
-                          onValueChange={(v) => setValue("subcategoryId", v)}
-                          disabled={!watchCategoryId}
-                        >
-                          <SelectTrigger className="h-11 rounded-xl bg-[var(--card)]">
-                            <SelectValue
-                              placeholder={
-                                watchCategoryId
-                                  ? "Sin subcategoría"
-                                  : "Elige categoría"
-                              }
-                            />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {availableSubcategories.map((s) => (
-                              <SelectItem key={s.id} value={String(s.id)}>
-                                {s.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      {!editingProduct && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+                    {/* Columna Izquierda: Códigos, Categoría, Marca y Proveedores */}
+                    <div className="space-y-5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 [&>div]:min-w-0">
                         <div className="space-y-2">
-                          <Label className="text-sm font-bold whitespace-nowrap">
-                            Fecha de Vencimiento
+                          <Label className="text-sm font-bold">
+                            Código Interno
                           </Label>
                           <Input
-                            type="date"
-                            {...register("expirationDate")}
+                            {...register("internalCode")}
+                            placeholder="FERT-001"
                             className="h-11 rounded-xl bg-[var(--card)]"
                           />
-                          <p className="text-[10px] opacity-60 ml-1">
-                            Opcional. Aplica solo al lote inicial.
-                          </p>
                         </div>
-                      )}
-                    </div>
+                        <div className="space-y-2">
+                          <Label className="text-sm font-bold">
+                            Código de Barras
+                          </Label>
+                          <Input
+                            {...register("barcode")}
+                            placeholder="7501234567890"
+                            className="h-11 rounded-xl bg-[var(--card)]"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label className="text-sm font-bold">
+                            Unidad <span className="text-red-500">*</span>
+                          </Label>
+                          <Select
+                            value={watch("unit")}
+                            onValueChange={(v) => setValue("unit", v)}
+                          >
+                            <SelectTrigger className="h-11 rounded-xl bg-[var(--card)]">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {UNITS.map((u) => (
+                                <SelectItem key={u} value={u}>
+                                  {u?.replace("_", " ")}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
 
-                    {/* Marca */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-sm font-bold flex items-center gap-1.5">
-                          <Award size={15} className="text-amber-600" />
-                          Marca
-                        </Label>
-                        {watchBrandId && (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
-                              {brands.find((b) => String(b.id) === watchBrandId)?.name || "Marca seleccionada"}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setValue("brandId", "")}
-                              className="text-muted-foreground hover:text-red-500 p-0.5 rounded text-xs"
-                              title="Quitar marca"
-                            >
-                              <X size={12} />
-                            </button>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 [&>div]:min-w-0">
+                        <div className="space-y-2">
+                          <Label className="text-sm font-bold">Categoría</Label>
+                          <Select
+                            value={watch("categoryId")}
+                            onValueChange={(v) => setValue("categoryId", v)}
+                          >
+                            <SelectTrigger className="h-11 rounded-xl bg-[var(--card)]">
+                              <SelectValue placeholder="Sin categoría" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {categories.map((c) => (
+                                <SelectItem key={c.id} value={String(c.id)}>
+                                  {c.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-2">
+                          <Label className="text-sm font-bold">Subcategoría</Label>
+                          <Select
+                            value={watch("subcategoryId")}
+                            onValueChange={(v) => setValue("subcategoryId", v)}
+                            disabled={!watchCategoryId}
+                          >
+                            <SelectTrigger className="h-11 rounded-xl bg-[var(--card)]">
+                              <SelectValue
+                                placeholder={
+                                  watchCategoryId
+                                    ? "Sin subcategoría"
+                                    : "Elige categoría"
+                                }
+                              />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {availableSubcategories.map((s) => (
+                                <SelectItem key={s.id} value={String(s.id)}>
+                                  {s.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        {!editingProduct && (
+                          <div className="space-y-2">
+                            <Label className="text-sm font-bold whitespace-nowrap">
+                              Fecha de Vencimiento
+                            </Label>
+                            <Input
+                              type="date"
+                              {...register("expirationDate")}
+                              className="h-11 rounded-xl bg-[var(--card)]"
+                            />
+                            <p className="text-[10px] opacity-60 ml-1">
+                              Opcional. Aplica solo al lote inicial.
+                            </p>
                           </div>
                         )}
                       </div>
-                      <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
-                        {/* Buscador de marcas */}
-                        {brands.length > 0 && (
-                          <div className="relative">
-                            <Search
-                              size={14}
-                              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                            />
-                            <Input
-                              value={brandFilterQuery}
-                              onChange={(e) => setBrandFilterQuery(e.target.value)}
-                              placeholder="Buscar marcas por nombre..."
-                              className="h-8 pl-8 pr-8 text-xs rounded-lg bg-[var(--bg)] border-[var(--border)]"
-                            />
-                            {brandFilterQuery && (
-                              <button
-                                type="button"
-                                onClick={() => setBrandFilterQuery("")}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
-                                title="Limpiar búsqueda"
-                              >
-                                <X size={13} />
-                              </button>
-                            )}
-                          </div>
-                        )}
 
-                        {/* Lista de marcas */}
-                        <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-1">
-                          {brands.length === 0 ? (
-                            <p className="text-[10px] opacity-50 py-1">
-                              Sin marcas registradas todavía. Puedes agregar una abajo.
-                            </p>
-                          ) : filteredFormBrands.length === 0 ? (
-                            <div className="py-2 text-center w-full">
-                              <p className="text-xs text-[var(--text-sec)]">
-                                No se encontraron marcas con "{brandFilterQuery}".
-                              </p>
+                      {/* Marca */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-sm font-bold flex items-center gap-1.5">
+                            <Award size={15} className="text-amber-600" />
+                            Marca
+                          </Label>
+                          {watchBrandId && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
+                                {brands.find((b) => String(b.id) === watchBrandId)?.name || "Marca seleccionada"}
+                              </span>
                               <button
                                 type="button"
-                                onClick={() => setBrandFilterQuery("")}
-                                className="text-xs text-[var(--primary)] hover:underline mt-1 font-medium"
+                                onClick={() => setValue("brandId", "")}
+                                className="text-muted-foreground hover:text-red-500 p-0.5 rounded text-xs"
+                                title="Quitar marca"
                               >
-                                Ver todas las marcas
+                                <X size={12} />
                               </button>
                             </div>
-                          ) : (
-                            filteredFormBrands.map((b) => {
-                              const selected = watchBrandId === String(b.id);
-                              return (
-                                <button
-                                  type="button"
-                                  key={b.id}
-                                  onClick={() => setValue("brandId", selected ? "" : String(b.id))}
-                                  className={cn(
-                                    "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors",
-                                    selected
-                                      ? "bg-amber-600 text-white border-amber-600 shadow-sm"
-                                      : "bg-transparent border-[var(--border)] text-[var(--text-sec)] hover:border-amber-500 hover:text-foreground",
-                                  )}
-                                >
-                                  {selected && <Check size={11} className="stroke-[3]" />}
-                                  {b.name}
-                                </button>
-                              );
-                            })
                           )}
                         </div>
-                        <div className="flex gap-2 pt-2 border-t border-[var(--border)]">
-                          <Input
-                            value={quickBrandName}
-                            onChange={(e) => setQuickBrandName(e.target.value)}
-                            placeholder="Nueva marca rápida..."
-                            className="h-8 text-xs rounded-lg"
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                handleQuickAddBrand();
-                              }
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-8 shrink-0"
-                            onClick={handleQuickAddBrand}
-                            title="Crear y asignar marca rápida"
-                          >
-                            <Plus size={14} className="mr-1" />
-                            Agregar
-                          </Button>
-                        </div>
-                      </div>
-                      <p className="text-[10px] opacity-60 ml-1">
-                        Asigna la marca comercial para facilitar la búsqueda y clasificación de productos.
-                      </p>
-                    </div>
+                        <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
+                          {brands.length > 0 && (
+                            <div className="relative">
+                              <Search
+                                size={14}
+                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+                              />
+                              <Input
+                                value={brandFilterQuery}
+                                onChange={(e) => setBrandFilterQuery(e.target.value)}
+                                placeholder="Buscar marcas por nombre..."
+                                className="h-8 pl-8 pr-8 text-xs rounded-lg bg-[var(--bg)] border-[var(--border)]"
+                              />
+                              {brandFilterQuery && (
+                                <button
+                                  type="button"
+                                  onClick={() => setBrandFilterQuery("")}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                                  title="Limpiar búsqueda"
+                                >
+                                  <X size={13} />
+                                </button>
+                              )}
+                            </div>
+                          )}
 
-                    {/* Proveedores */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-sm font-bold flex items-center gap-1.5">
-                          <Truck size={15} className="text-sky-600" />
-                          Proveedores
-                        </Label>
-                        {watchSupplierIds.length > 0 && (
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
-                            {watchSupplierIds.length} seleccionado{watchSupplierIds.length !== 1 ? "s" : ""}
-                          </span>
-                        )}
-                      </div>
-                      <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
-                        {/* Proveedores asociados, con su última compra */}
-                        {watchSupplierIds.length > 0 && (
-                          <div className="space-y-1.5">
-                            {watchSupplierIds.map((sid) => {
-                              const link = editingProduct?.suppliers?.find((s) => String(s.supplierId) === sid);
-                              const name = link?.supplier.name || suppliers.find((s) => String(s.id) === sid)?.name || `Proveedor #${sid}`;
-                              return (
-                                <div key={sid} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sky-500/5 border border-sky-500/20">
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-bold truncate">{name}</p>
-                                    <p className="text-[10px] text-[var(--text-sec)]">
-                                      {link?.lastPurchaseAt
-                                        ? `Última compra: ${new Date(link.lastPurchaseAt).toLocaleDateString()}${link.lastPurchaseCost != null ? ` · $${Number(link.lastPurchaseCost).toFixed(2)}` : ""}`
-                                        : link
-                                          ? "Asignado manualmente"
-                                          : "Se agregará al guardar"}
-                                    </p>
-                                  </div>
+                          <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-1">
+                            {brands.length === 0 ? (
+                              <p className="text-[10px] opacity-50 py-1">
+                                Sin marcas registradas todavía. Puedes agregar una abajo.
+                              </p>
+                            ) : filteredFormBrands.length === 0 ? (
+                              <div className="py-2 text-center w-full">
+                                <p className="text-xs text-[var(--text-sec)]">
+                                  No se encontraron marcas con "{brandFilterQuery}".
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => setBrandFilterQuery("")}
+                                  className="text-xs text-[var(--primary)] hover:underline mt-1 font-medium"
+                                >
+                                  Ver todas las marcas
+                                </button>
+                              </div>
+                            ) : (
+                              filteredFormBrands.map((b) => {
+                                const selected = watchBrandId === String(b.id);
+                                return (
                                   <button
                                     type="button"
-                                    onClick={() => toggleSupplier(sid)}
-                                    className="text-muted-foreground hover:text-red-500 p-0.5 rounded shrink-0"
-                                    title="Quitar proveedor"
+                                    key={b.id}
+                                    onClick={() => setValue("brandId", selected ? "" : String(b.id))}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors",
+                                      selected
+                                        ? "bg-amber-600 text-white border-amber-600 shadow-sm"
+                                        : "bg-transparent border-[var(--border)] text-[var(--text-sec)] hover:border-amber-500 hover:text-foreground",
+                                    )}
                                   >
-                                    <X size={13} />
+                                    {selected && <Check size={11} className="stroke-[3]" />}
+                                    {b.name}
                                   </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Buscador de proveedores */}
-                        {suppliers.length > 0 && (
-                          <div className="relative">
-                            <Search
-                              size={14}
-                              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                            />
-                            <Input
-                              value={supplierFilterQuery}
-                              onChange={(e) => setSupplierFilterQuery(e.target.value)}
-                              placeholder="Buscar proveedores por nombre..."
-                              className="h-8 pl-8 pr-8 text-xs rounded-lg bg-[var(--bg)] border-[var(--border)]"
-                            />
-                            {supplierFilterQuery && (
-                              <button
-                                type="button"
-                                onClick={() => setSupplierFilterQuery("")}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
-                                title="Limpiar búsqueda"
-                              >
-                                <X size={13} />
-                              </button>
+                                );
+                              })
                             )}
                           </div>
-                        )}
+                          <div className="flex gap-2 pt-2 border-t border-[var(--border)]">
+                            <Input
+                              value={quickBrandName}
+                              onChange={(e) => setQuickBrandName(e.target.value)}
+                              placeholder="Nueva marca rápida..."
+                              className="h-8 text-xs rounded-lg"
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  handleQuickAddBrand();
+                                }
+                              }}
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-8 shrink-0"
+                              onClick={handleQuickAddBrand}
+                              title="Crear y asignar marca rápida"
+                            >
+                              <Plus size={14} className="mr-1" />
+                              Agregar
+                            </Button>
+                          </div>
+                        </div>
+                        <p className="text-[10px] opacity-60 ml-1">
+                          Asigna la marca comercial para facilitar la búsqueda y clasificación de productos.
+                        </p>
+                      </div>
 
-                        {/* Lista de proveedores registrados */}
-                        <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-1">
-                          {suppliers.length === 0 ? (
-                            <p className="text-[10px] opacity-50 py-1">
-                              Sin proveedores registrados todavía. Regístralos en Compras a Proveedores.
-                            </p>
-                          ) : filteredFormSuppliers.length === 0 ? (
-                            <p className="text-xs text-[var(--text-sec)] py-2 w-full text-center">
-                              No se encontraron proveedores con "{supplierFilterQuery}".
-                            </p>
-                          ) : (
-                            filteredFormSuppliers.map((s) => {
-                              const selected = watchSupplierIds.includes(String(s.id));
-                              return (
-                                <button
-                                  type="button"
-                                  key={s.id}
-                                  onClick={() => toggleSupplier(String(s.id))}
-                                  className={cn(
-                                    "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors",
-                                    selected
-                                      ? "bg-sky-600 text-white border-sky-600 shadow-sm"
-                                      : "bg-transparent border-[var(--border)] text-[var(--text-sec)] hover:border-sky-500 hover:text-foreground",
-                                  )}
-                                >
-                                  {selected && <Check size={11} className="stroke-[3]" />}
-                                  {s.name}
-                                </button>
-                              );
-                            })
+                      {/* Proveedores */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-sm font-bold flex items-center gap-1.5">
+                            <Truck size={15} className="text-sky-600" />
+                            Proveedores
+                          </Label>
+                          {watchSupplierIds.length > 0 && (
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-400 border border-sky-500/20">
+                              {watchSupplierIds.length} seleccionado{watchSupplierIds.length !== 1 ? "s" : ""}
+                            </span>
                           )}
                         </div>
+                        <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
+                          {watchSupplierIds.length > 0 && (
+                            <div className="space-y-1.5">
+                              {watchSupplierIds.map((sid) => {
+                                const link = editingProduct?.suppliers?.find((s) => String(s.supplierId) === sid);
+                                const name = link?.supplier.name || suppliers.find((s) => String(s.id) === sid)?.name || `Proveedor #${sid}`;
+                                return (
+                                  <div key={sid} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sky-500/5 border border-sky-500/20">
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-bold truncate">{name}</p>
+                                      <p className="text-[10px] text-[var(--text-sec)]">
+                                        {link?.lastPurchaseAt
+                                          ? `Última compra: ${new Date(link.lastPurchaseAt).toLocaleDateString()}${link.lastPurchaseCost != null ? ` · $${Number(link.lastPurchaseCost).toFixed(2)}` : ""}`
+                                          : link
+                                            ? "Asignado manualmente"
+                                            : "Se agregará al guardar"}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleSupplier(sid)}
+                                      className="text-muted-foreground hover:text-red-500 p-0.5 rounded shrink-0"
+                                      title="Quitar proveedor"
+                                    >
+                                      <X size={13} />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {suppliers.length > 0 && (
+                            <div className="relative">
+                              <Search
+                                size={14}
+                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+                              />
+                              <Input
+                                value={supplierFilterQuery}
+                                onChange={(e) => setSupplierFilterQuery(e.target.value)}
+                                placeholder="Buscar proveedores por nombre..."
+                                className="h-8 pl-8 pr-8 text-xs rounded-lg bg-[var(--bg)] border-[var(--border)]"
+                              />
+                              {supplierFilterQuery && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSupplierFilterQuery("")}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                                  title="Limpiar búsqueda"
+                                >
+                                  <X size={13} />
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-1">
+                            {suppliers.length === 0 ? (
+                              <p className="text-[10px] opacity-50 py-1">
+                                Sin proveedores registrados todavía. Regístralos en Compras a Proveedores.
+                              </p>
+                            ) : filteredFormSuppliers.length === 0 ? (
+                              <p className="text-xs text-[var(--text-sec)] py-2 w-full text-center">
+                                No se encontraron proveedores con "{supplierFilterQuery}".
+                              </p>
+                            ) : (
+                              filteredFormSuppliers.map((s) => {
+                                const selected = watchSupplierIds.includes(String(s.id));
+                                return (
+                                  <button
+                                    type="button"
+                                    key={s.id}
+                                    onClick={() => toggleSupplier(String(s.id))}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors",
+                                      selected
+                                        ? "bg-sky-600 text-white border-sky-600 shadow-sm"
+                                        : "bg-transparent border-[var(--border)] text-[var(--text-sec)] hover:border-sky-500 hover:text-foreground",
+                                    )}
+                                  >
+                                    {selected && <Check size={11} className="stroke-[3]" />}
+                                    {s.name}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[10px] opacity-60 ml-1">
+                          Puedes asignar varios. Al recibir una compra, su proveedor se agrega aquí automáticamente.
+                        </p>
                       </div>
-                      <p className="text-[10px] opacity-60 ml-1">
-                        Puedes asignar varios. Al recibir una compra, su proveedor se agrega aquí automáticamente.
-                      </p>
                     </div>
 
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-sm font-bold flex items-center gap-1.5">
-                          <Tag size={15} className="text-[var(--primary)]" />
-                          Etiquetas
-                        </Label>
-                        {watchTagIds.length > 0 && (
-                          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/20">
-                            {watchTagIds.length} seleccionada{watchTagIds.length !== 1 ? "s" : ""}
-                          </span>
-                        )}
-                      </div>
-                      <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
-                        {/* Buscador de etiquetas */}
-                        {tags.length > 0 && (
-                          <div className="relative">
-                            <Search
-                              size={14}
-                              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                            />
-                            <Input
-                              value={tagFilterQuery}
-                              onChange={(e) => setTagFilterQuery(e.target.value)}
-                              placeholder="Buscar etiquetas por nombre..."
-                              className="h-8 pl-8 pr-8 text-xs rounded-lg bg-[var(--bg)] border-[var(--border)]"
-                            />
-                            {tagFilterQuery && (
-                              <button
-                                type="button"
-                                onClick={() => setTagFilterQuery("")}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
-                                title="Limpiar búsqueda"
-                              >
-                                <X size={13} />
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Lista de etiquetas */}
-                        <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-1">
-                          {tags.length === 0 ? (
-                            <p className="text-[10px] opacity-50 py-1">
-                              Sin etiquetas registradas todavía.
-                            </p>
-                          ) : filteredFormTags.length === 0 ? (
-                            <div className="py-2 text-center w-full">
-                              <p className="text-xs text-[var(--text-sec)]">
-                                No se encontraron etiquetas con "{tagFilterQuery}".
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => setTagFilterQuery("")}
-                                className="text-xs text-[var(--primary)] hover:underline mt-1 font-medium"
-                              >
-                                Ver todas las etiquetas
-                              </button>
-                            </div>
-                          ) : (
-                            filteredFormTags.map((t) => {
-                              const selected = watchTagIds.includes(String(t.id));
-                              return (
-                                <button
-                                  type="button"
-                                  key={t.id}
-                                  onClick={() => toggleTag(String(t.id))}
-                                  className={cn(
-                                    "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors",
-                                    selected
-                                      ? "bg-[var(--primary)] text-white border-[var(--primary)] shadow-sm"
-                                      : "bg-transparent border-[var(--border)] text-[var(--text-sec)] hover:border-[var(--primary)] hover:text-foreground",
-                                  )}
-                                >
-                                  {selected && <Check size={11} className="stroke-[3]" />}
-                                  #{t.name}
-                                </button>
-                              );
-                            })
+                    {/* Columna Derecha: Etiquetas y Descripción (BLANCO → CAFÉ) */}
+                    <div className="space-y-5">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-sm font-bold flex items-center gap-1.5">
+                            <Tag size={15} className="text-[var(--primary)]" />
+                            Etiquetas
+                          </Label>
+                          {watchTagIds.length > 0 && (
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[var(--primary)]/10 text-[var(--primary)] border border-[var(--primary)]/20">
+                              {watchTagIds.length} seleccionada{watchTagIds.length !== 1 ? "s" : ""}
+                            </span>
                           )}
                         </div>
-                        <div className="flex gap-2 pt-2 border-t border-[var(--border)]">
-                          <Input
-                            value={quickTagName}
-                            onChange={(e) => setQuickTagName(e.target.value)}
-                            placeholder="Nueva etiqueta rápida..."
-                            className="h-8 text-xs rounded-lg"
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                handleQuickAddTag();
+                        <div className="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
+                          {tags.length > 0 && (
+                            <div className="relative">
+                              <Search
+                                size={14}
+                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+                              />
+                              <Input
+                                value={tagFilterQuery}
+                                onChange={(e) => setTagFilterQuery(e.target.value)}
+                                placeholder="Buscar etiquetas por nombre..."
+                                className="h-8 pl-8 pr-8 text-xs rounded-lg bg-[var(--bg)] border-[var(--border)]"
+                              />
+                              {tagFilterQuery && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTagFilterQuery("")}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-0.5 rounded"
+                                  title="Limpiar búsqueda"
+                                >
+                                  <X size={13} />
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-1">
+                            {tags.length === 0 ? (
+                              <p className="text-[10px] opacity-50 py-1">
+                                Sin etiquetas registradas todavía.
+                              </p>
+                            ) : filteredFormTags.length === 0 ? (
+                              <div className="py-2 text-center w-full">
+                                <p className="text-xs text-[var(--text-sec)]">
+                                  No se encontraron etiquetas con "{tagFilterQuery}".
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => setTagFilterQuery("")}
+                                  className="text-xs text-[var(--primary)] hover:underline mt-1 font-medium"
+                                >
+                                  Ver todas las etiquetas
+                                </button>
+                              </div>
+                            ) : (
+                              filteredFormTags.map((t) => {
+                                const selected = watchTagIds.includes(String(t.id));
+                                return (
+                                  <button
+                                    type="button"
+                                    key={t.id}
+                                    onClick={() => toggleTag(String(t.id))}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors",
+                                      selected
+                                        ? "bg-[var(--primary)] text-white border-[var(--primary)] shadow-sm"
+                                        : "bg-transparent border-[var(--border)] text-[var(--text-sec)] hover:border-[var(--primary)] hover:text-foreground",
+                                    )}
+                                  >
+                                    {selected && <Check size={11} className="stroke-[3]" />}
+                                    #{t.name}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                          <div className="flex gap-2 pt-2 border-t border-[var(--border)]">
+                            <Input
+                              value={quickTagName}
+                              onChange={(e) => setQuickTagName(e.target.value)}
+                              placeholder="Nueva etiqueta rápida..."
+                              className="h-8 text-xs rounded-lg"
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  handleQuickAddTag();
+                                }
+                              }}
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-8 shrink-0"
+                              onClick={handleQuickAddTag}
+                              title="Crear y asignar etiqueta rápida"
+                            >
+                              <Plus size={14} className="mr-1" />
+                              Agregar
+                            </Button>
+                          </div>
+                        </div>
+                        <p className="text-[10px] opacity-60 ml-1">
+                          Solo se usan para buscar el producto por descripción, no dividen visualmente el catálogo.
+                        </p>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label className="text-sm font-bold">Descripción</Label>
+                        <Textarea
+                          {...register("description")}
+                          placeholder="Describe brevemente el producto, características, usos o notas importantes..."
+                          className="rounded-xl bg-[var(--card)] min-h-[180px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* BLOQUE INFERIOR: PRECIOS E INVENTARIO (ROSA → VERDE — #25) */}
+                <div className="p-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/30 space-y-6">
+                  <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-widest text-[var(--primary)]">
+                        PRECIOS E INVENTARIO
+                      </p>
+                      <p className="text-[11px] text-[var(--text-sec)] mt-0.5">
+                        Costo de adquisición, lista de precios, presentaciones de venta y control de existencias.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+                    {/* Columna Izquierda: Costo de Adquisición + Rastrear Inventario + Stock Inicial */}
+                    <div className="space-y-6">
+                      <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-4">
+                        <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
+                          Costo de Adquisición
+                        </p>
+                        <div className="space-y-2">
+                          <Label className="text-sm font-bold">
+                            Costo Base de Adquisición
+                          </Label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-bold">
+                              $
+                            </span>
+                            <Input
+                              type="number"
+                              step="0.0001"
+                              {...register("baseCostPrice")}
+                              placeholder="0.0000"
+                              className="h-11 pl-7 rounded-xl bg-[var(--bg)] font-bold"
+                            />
+                          </div>
+                          <p className="text-[10px] opacity-60 ml-1">
+                            Costo original antes de impuestos (se conserva intacto al activar IVA o 1%).
+                          </p>
+                        </div>
+
+                        {/* Controles activables: IVA + 1% (#30) */}
+                        <div className="space-y-3 pt-2 border-t border-[var(--border)]">
+                          <div className="flex items-center justify-between">
+                            <div className="text-left">
+                              <p className="text-sm font-bold">Agregar IVA ({(vatRate * 100).toFixed(0)}%)</p>
+                              <p className="text-[10px] opacity-60">
+                                Suma automáticamente el IVA al costo base
+                              </p>
+                            </div>
+                            <Switch
+                              checked={watchCostIncludesVat}
+                              onCheckedChange={(v) => setValue("costIncludesVat", v, { shouldDirty: true })}
+                            />
+                          </div>
+
+                          <div className="flex items-center justify-between">
+                            <div className="text-left">
+                              <p className="text-sm font-bold">Agregar 1%</p>
+                              <p className="text-[10px] opacity-60">
+                                Suma automáticamente el 1% de retención/percepción
+                              </p>
+                            </div>
+                            <Switch
+                              checked={watchCostIncludesRetention}
+                              onCheckedChange={(v) => setValue("costIncludesRetention", v, { shouldDirty: true })}
+                            />
+                          </div>
+
+                          {/* Opción compacta cuando IVA + 1% están ambos activos */}
+                          {watchCostIncludesVat && watchCostIncludesRetention && (
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="text-[10px] font-bold uppercase text-[var(--text-sec)]">
+                                Cálculo del 1%:
+                              </span>
+                              <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--bg)] p-0.5 text-[10px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => setValue("costTaxMode", "BASE", { shouldDirty: true })}
+                                  className={cn(
+                                    "px-2 py-1 rounded-md transition-colors cursor-pointer",
+                                    watchCostTaxMode === "BASE"
+                                      ? "bg-[var(--primary)] text-white"
+                                      : "text-[var(--text-sec)] hover:text-[var(--text-main)]",
+                                  )}
+                                  title={`Ambos sobre el costo base: Base × ${(1 + vatRate + 0.01).toFixed(2)}`}
+                                >
+                                  Sobre base (+{(vatRate * 100 + 1).toFixed(0)}%)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setValue("costTaxMode", "COMPOUND", { shouldDirty: true })}
+                                  className={cn(
+                                    "px-2 py-1 rounded-md transition-colors cursor-pointer",
+                                    watchCostTaxMode === "COMPOUND"
+                                      ? "bg-[var(--primary)] text-white"
+                                      : "text-[var(--text-sec)] hover:text-[var(--text-main)]",
+                                  )}
+                                  title="1% aplicado sobre el monto ya con IVA: Base × 1.13 × 1.01"
+                                >
+                                  Sobre IVA (compuesto)
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Resultado automático: Costo final de adquisición */}
+                          {(computedCostBreakdown.base > 0 || watchCostIncludesVat || watchCostIncludesRetention) && (
+                            <div className="p-3 rounded-xl border border-[var(--primary)]/30 bg-[var(--primary)]/5 flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-[10px] font-black uppercase tracking-wider text-[var(--primary)]">
+                                  Costo Final de Adquisición
+                                </p>
+                                <p className="text-[10px] text-[var(--text-sec)] mt-0.5">
+                                  Base ${computedCostBreakdown.base.toFixed(4)}
+                                  {watchCostIncludesVat ? ` + IVA $${computedCostBreakdown.vatAmount.toFixed(4)}` : ""}
+                                  {watchCostIncludesRetention ? ` + 1% $${computedCostBreakdown.retentionAmount.toFixed(4)}` : ""}
+                                </p>
+                              </div>
+                              <p className="text-lg font-black text-[var(--primary)] shrink-0">
+                                ${computedCostBreakdown.finalCost.toFixed(4)}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pt-4 border-t border-[var(--border)]">
+                          <div className="flex items-center justify-between">
+                            <div className="text-left">
+                              <p className="text-sm font-bold">Rastrear Inventario</p>
+                              <p className="text-[10px] opacity-60">
+                                {watchIsUniversal
+                                  ? "Desactivado automáticamente por ser Producto Universal"
+                                  : "Controlar entradas y salidas automáticamente"}
+                              </p>
+                            </div>
+                            <Switch
+                              checked={watchIsUniversal ? false : watchTrackStock}
+                              disabled={watchIsUniversal}
+                              onCheckedChange={(v) => setValue("trackStock", v)}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Sección Stock Inicial */}
+                      {!editingProduct && watchTrackStock && !watchIsService && (
+                        <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-4">
+                          <div className="flex items-center justify-between">
+                            <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
+                              Stock Inicial
+                            </p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                appendStock({
+                                  branchId: "",
+                                  quantity: "",
+                                  minStock: "",
+                                })
                               }
-                            }}
-                          />
+                              className="h-8"
+                            >
+                              <Plus size={14} className="mr-1" /> Sucursal
+                            </Button>
+                          </div>
+
+                          <div className="space-y-3">
+                            {stockFields.map((field, i) => (
+                              <div
+                                key={field.id}
+                                className="grid grid-cols-12 gap-2 items-end p-3 rounded-xl border bg-[var(--bg)] border-[var(--border)] relative group"
+                              >
+                                <div className="col-span-12 space-y-1">
+                                  <Label className="text-[10px] font-bold opacity-50">
+                                    Sucursal
+                                  </Label>
+                                  <Select
+                                    value={watch(`stockRows.${i}.branchId`)}
+                                    onValueChange={(v) =>
+                                      setValue(`stockRows.${i}.branchId`, v)
+                                    }
+                                  >
+                                    <SelectTrigger className="h-9 rounded-lg">
+                                      <SelectValue placeholder="Seleccionar..." />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {branches.map((b) => (
+                                        <SelectItem key={b.id} value={String(b.id)}>
+                                          {b.name}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                <div className="col-span-6 space-y-1">
+                                  <Label className="text-[10px] font-bold opacity-50">
+                                    Cant.
+                                  </Label>
+                                  <Input
+                                    type="number"
+                                    {...register(`stockRows.${i}.quantity`)}
+                                    className="h-9 rounded-lg"
+                                    placeholder="0"
+                                  />
+                                </div>
+                                <div className="col-span-6 space-y-1">
+                                  <Label className="text-[10px] font-bold opacity-50">
+                                    Mín.
+                                  </Label>
+                                  <Input
+                                    type="number"
+                                    {...register(`stockRows.${i}.minStock`)}
+                                    className="h-9 rounded-lg"
+                                    placeholder="0"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => removeStock(i)}
+                                  className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            ))}
+                            {stockFields.length === 0 && (
+                              <p className="text-[10px] text-center opacity-40 py-2">
+                                Sin stock inicial (opcional)
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Columna Derecha: Precios de Venta + Unidades de Venta Adicionales */}
+                    <div className="space-y-6">
+                      {watchIsUniversal ? (
+                        <div className="p-5 rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)]">
+                          <p className="text-xs font-bold text-[var(--text-sec)]">
+                            Este producto no lleva precio fijo — se ingresa cada vez
+                            que se vende desde el POS.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="p-5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-4">
+                          <div className="flex items-center justify-between">
+                            <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
+                              Precios de Venta
+                            </p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                appendPrice({
+                                  priceType: "MAYOREO",
+                                  branchId: "global",
+                                  price: "",
+                                })
+                              }
+                              className="h-8"
+                            >
+                              <Plus size={14} className="mr-1" /> Agregar Precio
+                            </Button>
+                          </div>
+
+                          <div className="space-y-3">
+                            {priceFields.map((field, i) => (
+                              <div
+                                key={field.id}
+                                className="p-3 rounded-xl border bg-[var(--bg)] border-[var(--border)] relative group"
+                              >
+                                <div className="grid grid-cols-12 gap-2 sm:gap-3 items-end">
+                                  <div className="col-span-5 sm:col-span-4 space-y-1">
+                                    <Label className="text-[10px] font-bold uppercase opacity-50">
+                                      Tipo
+                                    </Label>
+                                    <Select
+                                      value={watch(`prices.${i}.priceType`)}
+                                      onValueChange={(v) =>
+                                        setValue(`prices.${i}.priceType`, v)
+                                      }
+                                    >
+                                      <SelectTrigger className="h-9 rounded-lg">
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        {PRICE_TYPES.map((t) => (
+                                          <SelectItem key={t} value={t}>
+                                            {t?.replace("_", " ")}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+                                  <div className="col-span-4 sm:col-span-4 space-y-1">
+                                    <Label className="text-[10px] font-bold uppercase opacity-50">
+                                      Sucursal
+                                    </Label>
+                                    <Select
+                                      value={watch(`prices.${i}.branchId`)}
+                                      onValueChange={(v) =>
+                                        setValue(`prices.${i}.branchId`, v)
+                                      }
+                                    >
+                                      <SelectTrigger className="h-9 rounded-lg">
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="global">Global</SelectItem>
+                                        {branches.map((b) => (
+                                          <SelectItem key={b.id} value={String(b.id)}>
+                                            {b.name}
+                                          </SelectItem>
+                                        ))}
+                                      </SelectContent>
+                                    </Select>
+                                  </div>
+                                  <div className="col-span-3 sm:col-span-4 space-y-1">
+                                    <Label className="text-[10px] font-bold uppercase opacity-50">
+                                      Precio
+                                    </Label>
+                                    <div className="relative">
+                                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground text-xs font-bold">
+                                        $
+                                      </span>
+                                      <Input
+                                        type="number"
+                                        step="0.01"
+                                        {...register(`prices.${i}.price`)}
+                                        className="h-9 pl-6 rounded-lg font-bold"
+                                        placeholder="0.00"
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                                {priceFields.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const priceId = watch(`prices.${i}.id`);
+                                      if (priceId && editingProduct) {
+                                        if (
+                                          !confirm(
+                                            "¿Eliminar este precio? Se aplicará inmediatamente.",
+                                          )
+                                        )
+                                          return;
+                                        try {
+                                          await apiRequest(
+                                            `/catalog/products/${editingProduct.id}/prices/${priceId}`,
+                                            { method: "DELETE" },
+                                          );
+                                          toast.success("Precio eliminado");
+                                        } catch (e: any) {
+                                          toast.error(
+                                            e.message || "Error al eliminar precio",
+                                          );
+                                          return;
+                                        }
+                                      }
+                                      removePrice(i);
+                                    }}
+                                    className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg z-10 hover:scale-110"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Sección Unidades Secundarias */}
+                      <div className="p-5 rounded-xl border border-[var(--border)] space-y-4 bg-[var(--card)]">
+                        <div className="flex items-start justify-between flex-col sm:flex-row sm:items-center gap-3">
+                          <div>
+                            <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
+                              Unidades de Venta Adicionales
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Si vendes este producto en otras presentaciones (Ej. por
+                              Caja, Docena, Arroba, etc.), agrégalas aquí.
+                            </p>
+                          </div>
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="h-8 shrink-0"
-                            onClick={handleQuickAddTag}
-                            title="Crear y asignar etiqueta rápida"
+                            onClick={() =>
+                              appendUnit({
+                                unit: "",
+                                factor: "",
+                                priceDetalle: "",
+                                priceMayorista: "",
+                                barcode: "",
+                              })
+                            }
+                            className="rounded-full gap-2 border-[var(--border)] bg-transparent hover:bg-[var(--border)] shrink-0"
                           >
-                            <Plus size={14} className="mr-1" />
-                            Agregar
+                            <Plus size={16} />
+                            Agregar Presentación
                           </Button>
                         </div>
-                      </div>
-                      <p className="text-[10px] opacity-60 ml-1">
-                        Solo se usan para buscar el producto por descripción, no dividen visualmente el catálogo.
-                      </p>
-                    </div>
+                        <div className="space-y-4">
+                          {unitFields.map((field, i) => (
+                            <div
+                              key={field.id}
+                              className="p-4 rounded-xl border bg-[var(--bg)] border-[var(--border)] space-y-4 relative group"
+                            >
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                  <Label className="text-[10px] font-bold uppercase opacity-50 block">
+                                    Nombre de la Presentación
+                                  </Label>
+                                  <Input
+                                    type="text"
+                                    {...register(`units.${i}.unit`)}
+                                    className="h-9 rounded-lg font-bold"
+                                    placeholder="Ej. CAJA, DOCENA, ARROBA..."
+                                  />
+                                </div>
 
-                    <div className="space-y-2">
-                      <Label className="text-sm font-bold">Descripción</Label>
-                      <Textarea
-                        {...register("description")}
-                        placeholder="Describe brevemente el producto..."
-                        className="rounded-xl bg-[var(--card)] min-h-[100px]"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="text-sm font-bold">
-                        Costo de Adquisición
-                      </Label>
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
-                          $
-                        </span>
-                        <Input
-                          type="number"
-                          step="0.0001"
-                          {...register("costPrice")}
-                          placeholder="0.0000"
-                          className="h-11 pl-7 rounded-xl bg-[var(--card)]"
-                        />
-                      </div>
-                      <p className="text-[10px] opacity-60 ml-1">
-                        Lo que te cuesta comprarlo (Opcional)
-                      </p>
-                    </div>
-
-                    <div className="pt-4 border-t border-[var(--border)]">
-                      <div className="flex items-center justify-between">
-                        <div className="text-left">
-                          <p className="text-sm font-bold">Rastrear Inventario</p>
-                          <p className="text-[10px] opacity-60">
-                            {watchIsUniversal
-                              ? "Desactivado automáticamente por ser Producto Universal"
-                              : "Controlar entradas y salidas automáticamente"}
-                          </p>
-                        </div>
-                        <Switch
-                          checked={watchIsUniversal ? false : watchTrackStock}
-                          disabled={watchIsUniversal}
-                          onCheckedChange={(v) => setValue("trackStock", v)}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Columna Derecha: Precios y Stock */}
-                <div className="space-y-6">
-                  {/* Sección Precios (no aplica a Producto Universal: el precio se define al vender) */}
-                  {watchIsUniversal ? (
-                  <div className="p-6 rounded-xl border border-dashed border-[var(--border)] bg-transparent">
-                    <p className="text-xs font-bold text-[var(--text-sec)]">
-                      Este producto no lleva precio fijo — se ingresa cada vez
-                      que se vende desde el POS.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="p-6 rounded-xl border border-[var(--border)] space-y-6 bg-transparent">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
-                        Precios de Venta
-                      </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          appendPrice({
-                            priceType: "MAYOREO",
-                            branchId: "global",
-                            price: "",
-                          })
-                        }
-                        className="h-8"
-                      >
-                        <Plus size={14} className="mr-1" /> Agregar Precio
-                      </Button>
-                    </div>
-
-                    <div className="space-y-4">
-                      {priceFields.map((field, i) => (
-                        <div
-                          key={field.id}
-                          className="p-3 rounded-xl border bg-[var(--card)] border-[var(--border)] relative group"
-                        >
-                          <div className="grid grid-cols-12 gap-2 sm:gap-3 items-end">
-                            <div className="col-span-5 sm:col-span-4 space-y-1">
-                              <Label className="text-[10px] font-bold uppercase opacity-50">
-                                Tipo
-                              </Label>
-                              <Select
-                                value={watch(`prices.${i}.priceType`)}
-                                onValueChange={(v) =>
-                                  setValue(`prices.${i}.priceType`, v)
-                                }
-                              >
-                                <SelectTrigger className="h-9 rounded-lg">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {PRICE_TYPES.map((t) => (
-                                    <SelectItem key={t} value={t}>
-                                      {t?.replace("_", " ")}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                            <div className="col-span-4 sm:col-span-4 space-y-1">
-                              <Label className="text-[10px] font-bold uppercase opacity-50">
-                                Sucursal
-                              </Label>
-                              <Select
-                                value={watch(`prices.${i}.branchId`)}
-                                onValueChange={(v) =>
-                                  setValue(`prices.${i}.branchId`, v)
-                                }
-                              >
-                                <SelectTrigger className="h-9 rounded-lg">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="global">Global</SelectItem>
-                                  {branches.map((b) => (
-                                    <SelectItem key={b.id} value={String(b.id)}>
-                                      {b.name}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                            <div className="col-span-3 sm:col-span-4 space-y-1">
-                              <Label className="text-[10px] font-bold uppercase opacity-50">
-                                Precio
-                              </Label>
-                              <div className="relative">
-                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground text-xs font-bold">
-                                  $
-                                </span>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  {...register(`prices.${i}.price`)}
-                                  className="h-9 pl-6 rounded-lg font-bold"
-                                  placeholder="0.00"
-                                />
+                                <div className="flex flex-col gap-2 p-3 bg-[var(--surface)] rounded-xl border border-[var(--border)] border-dashed relative">
+                                  <Label className="text-[9px] font-bold uppercase opacity-60 absolute -top-2 left-3 bg-[var(--card)] px-1.5">
+                                    ¿Equivalencia?
+                                  </Label>
+                                  <p className="text-[10px] font-bold opacity-60 mt-1">
+                                    1 {watch(`units.${i}.unit`) || "Nueva"} =
+                                  </p>
+                                  <div className="flex items-center gap-2">
+                                    <Input
+                                      type="number"
+                                      step="0.01"
+                                      {...register(`units.${i}.factor`)}
+                                      className="h-9 flex-1 min-w-0 text-center font-bold text-sm bg-[var(--card)] border-[var(--border)] focus-visible:ring-1 focus-visible:ring-[var(--border)] focus-visible:ring-offset-0"
+                                      placeholder="0"
+                                    />
+                                    <span className="text-xs font-bold text-[var(--primary)] whitespace-nowrap shrink-0">
+                                      {watch("unit") || "Base"}
+                                    </span>
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                          </div>
-                          {priceFields.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const priceId = watch(`prices.${i}.id`);
-                                if (priceId && editingProduct) {
-                                  if (
-                                    !confirm(
-                                      "¿Eliminar este precio? Se aplicará inmediatamente.",
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="space-y-1">
+                                  <Label className="text-[10px] font-bold uppercase opacity-50 block">
+                                    Precio (Detalle)
+                                  </Label>
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-xs">
+                                      $
+                                    </span>
+                                    <Input
+                                      type="number"
+                                      step="0.01"
+                                      {...register(`units.${i}.priceDetalle`)}
+                                      className="h-9 pl-6 rounded-lg font-bold"
+                                      placeholder="0.00"
+                                    />
+                                  </div>
+                                  <p className="text-[9px] font-bold text-[var(--primary)] opacity-70 leading-none pt-0.5">
+                                    Dejar vacío para auto-calcular
+                                  </p>
+                                </div>
+                                <div className="space-y-1">
+                                  <Label className="text-[10px] font-bold uppercase opacity-50 block">
+                                    Precio (Mayorista)
+                                  </Label>
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-xs">
+                                      $
+                                    </span>
+                                    <Input
+                                      type="number"
+                                      step="0.01"
+                                      {...register(`units.${i}.priceMayorista`)}
+                                      className="h-9 pl-6 rounded-lg font-bold"
+                                      placeholder="0.00"
+                                    />
+                                  </div>
+                                  <p className="text-[9px] font-bold text-[var(--primary)] opacity-70 leading-none pt-0.5">
+                                    Dejar vacío para auto-calcular
+                                  </p>
+                                </div>
+                                <div className="space-y-1">
+                                  <Label className="text-[10px] font-bold uppercase opacity-50 block">
+                                    Cód. Barras
+                                  </Label>
+                                  <Input
+                                    type="text"
+                                    {...register(`units.${i}.barcode`)}
+                                    className="h-9 rounded-lg"
+                                    placeholder="Opcional..."
+                                  />
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const unitId = watch(`units.${i}.id`);
+                                  if (unitId && editingProduct) {
+                                    if (
+                                      !confirm(
+                                        "¿Eliminar esta presentación? Se aplicará inmediatamente.",
+                                      )
                                     )
-                                  )
-                                    return;
-                                  try {
-                                    await apiRequest(
-                                      `/catalog/products/${editingProduct.id}/prices/${priceId}`,
-                                      { method: "DELETE" },
-                                    );
-                                    toast.success("Precio eliminado");
-                                  } catch (e: any) {
-                                    toast.error(
-                                      e.message || "Error al eliminar precio",
-                                    );
-                                    return; // Stop removal from UI if failed
+                                      return;
                                   }
-                                }
-                                removePrice(i);
-                              }}
-                              className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity shadow-lg z-10 hover:scale-110"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Sección Unidades Secundarias */}
-                <div className="p-6 rounded-xl border border-[var(--border)] space-y-6 bg-[var(--surface)]">
-                  <div className="flex items-start justify-between flex-col sm:flex-row sm:items-center gap-4">
-                    <div>
-                      <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
-                        Unidades de Venta Adicionales
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Si vendes este producto en otras presentaciones (Ej. por
-                        Caja, Docena, etc.), agrégalas aquí.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        appendUnit({
-                          unit: "",
-                          factor: "",
-                          priceDetalle: "",
-                          priceMayorista: "",
-                          barcode: "",
-                        })
-                      }
-                      className="rounded-full gap-2 border-[var(--border)] bg-transparent hover:bg-[var(--border)]"
-                    >
-                      <Plus size={16} />
-                      Agregar Presentación
-                    </Button>
-                  </div>
-                  <div className="space-y-4">
-                    {unitFields.map((field, i) => (
-                      <div
-                        key={field.id}
-                        className="p-4 rounded-xl border bg-[var(--card)] border-[var(--border)] space-y-4 relative group"
-                      >
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div className="space-y-2">
-                            <Label className="text-[10px] font-bold uppercase opacity-50 block">
-                              Nombre de la Presentación
-                            </Label>
-                            <Input
-                              type="text"
-                              {...register(`units.${i}.unit`)}
-                              className="h-9 rounded-lg font-bold"
-                              placeholder="Ej. CAJA, DOCENA, OFERTAS..."
-                            />
-                          </div>
-
-                          <div className="flex flex-col gap-2 p-3 bg-[var(--surface)] rounded-xl border border-[var(--border)] border-dashed relative">
-                            <Label className="text-[9px] font-bold uppercase opacity-60 absolute -top-2 left-3 bg-[var(--card)] px-1.5">
-                              ¿Equivalencia?
-                            </Label>
-                            <p className="text-[10px] font-bold opacity-60 mt-1">
-                              1 {watch(`units.${i}.unit`) || "Nueva"} =
-                            </p>
-                            <div className="flex items-center gap-2">
-                              <Input
-                                type="number"
-                                step="0.01"
-                                {...register(`units.${i}.factor`)}
-                                className="h-9 flex-1 min-w-0 text-center font-bold text-sm bg-[var(--card)] border-[var(--border)] focus-visible:ring-1 focus-visible:ring-[var(--border)] focus-visible:ring-offset-0"
-                                placeholder="0"
-                              />
-                              <span className="text-xs font-bold text-[var(--primary)] whitespace-nowrap shrink-0">
-                                {watch("unit") || "Base"}
-                              </span>
+                                  removeUnit(i);
+                                }}
+                                className="absolute -top-3 -right-3 bg-red-500 text-white rounded-full p-2 shadow-md z-10 hover:scale-110 hover:bg-red-600 transition-all"
+                              >
+                                <Trash2 size={16} />
+                              </button>
                             </div>
-                          </div>
+                          ))}
                         </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          <div className="space-y-1">
-                            <Label className="text-[10px] font-bold uppercase opacity-50 block">
-                              Precio (Detalle)
-                            </Label>
-                            <div className="relative">
-                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-xs">
-                                $
-                              </span>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                {...register(`units.${i}.priceDetalle`)}
-                                className="h-9 pl-6 rounded-lg font-bold"
-                                placeholder="0.00"
-                              />
-                            </div>
-                            <p className="text-[9px] font-bold text-[var(--primary)] opacity-70 leading-none pt-0.5">
-                              Dejar vacío para auto-calcular
-                            </p>
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-[10px] font-bold uppercase opacity-50 block">
-                              Precio (Mayorista)
-                            </Label>
-                            <div className="relative">
-                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-xs">
-                                $
-                              </span>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                {...register(`units.${i}.priceMayorista`)}
-                                className="h-9 pl-6 rounded-lg font-bold"
-                                placeholder="0.00"
-                              />
-                            </div>
-                            <p className="text-[9px] font-bold text-[var(--primary)] opacity-70 leading-none pt-0.5">
-                              Dejar vacío para auto-calcular
-                            </p>
-                          </div>
-                          <div className="space-y-1">
-                            <Label className="text-[10px] font-bold uppercase opacity-50 block">
-                              Cód. Barras
-                            </Label>
-                            <Input
-                              type="text"
-                              {...register(`units.${i}.barcode`)}
-                              className="h-9 rounded-lg"
-                              placeholder="Opcional..."
-                            />
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const unitId = watch(`units.${i}.id`);
-                            if (unitId && editingProduct) {
-                              if (
-                                !confirm(
-                                  "¿Eliminar esta presentación? Se aplicará inmediatamente.",
-                                )
-                              )
-                                return;
-                            }
-                            removeUnit(i);
-                          }}
-                          className="absolute -top-3 -right-3 bg-red-500 text-white rounded-full p-2 shadow-md z-10 hover:scale-110 hover:bg-red-600 transition-all"
-                        >
-                          <Trash2 size={16} />
-                        </button>
                       </div>
-                    ))}
+                    </div>
                   </div>
                 </div>
-
-                {/* Sección Stock Inicial */}
-                {!editingProduct && watchTrackStock && !watchIsService && (
-                  <div className="p-6 rounded-xl border border-[var(--border)] space-y-6 bg-transparent">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-black uppercase tracking-widest opacity-60 text-[var(--text-sec)]">
-                        Stock Inicial
-                      </p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          appendStock({
-                            branchId: "",
-                            quantity: "",
-                            minStock: "",
-                          })
-                        }
-                        className="h-8"
-                      >
-                        <Plus size={14} className="mr-1" /> Sucursal
-                      </Button>
-                    </div>
-
-                    <div className="space-y-4">
-                      {stockFields.map((field, i) => (
-                        <div
-                          key={field.id}
-                          className="grid grid-cols-12 gap-2 items-end p-3 rounded-xl border bg-[var(--card)] border-[var(--border)] relative group"
-                        >
-                          <div className="col-span-12 space-y-1">
-                            <Label className="text-[10px] font-bold opacity-50">
-                              Sucursal
-                            </Label>
-                            <Select
-                              value={watch(`stockRows.${i}.branchId`)}
-                              onValueChange={(v) =>
-                                setValue(`stockRows.${i}.branchId`, v)
-                              }
-                            >
-                              <SelectTrigger className="h-9 rounded-lg">
-                                <SelectValue placeholder="Seleccionar..." />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {branches.map((b) => (
-                                  <SelectItem key={b.id} value={String(b.id)}>
-                                    {b.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <div className="col-span-6 space-y-1">
-                            <Label className="text-[10px] font-bold opacity-50">
-                              Cant.
-                            </Label>
-                            <Input
-                              type="number"
-                              {...register(`stockRows.${i}.quantity`)}
-                              className="h-9 rounded-lg"
-                              placeholder="0"
-                            />
-                          </div>
-                          <div className="col-span-6 space-y-1">
-                            <Label className="text-[10px] font-bold opacity-50">
-                              Mín.
-                            </Label>
-                            <Input
-                              type="number"
-                              {...register(`stockRows.${i}.minStock`)}
-                              className="h-9 rounded-lg"
-                              placeholder="0"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removeStock(i)}
-                            className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      ))}
-                      {stockFields.length === 0 && (
-                        <p className="text-[10px] text-center opacity-40 py-2">
-                          Sin stock inicial (opcional)
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                )}
               </div>
-            </div>
           )}
 
             <DialogFooter className="pt-6 border-t border-[var(--border)] gap-3">

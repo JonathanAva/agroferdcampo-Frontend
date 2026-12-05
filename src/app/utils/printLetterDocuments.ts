@@ -2,7 +2,7 @@ import { getSaleDetail, SaleResponse } from '../services/sales.service';
 import type { QuoteResponse } from '../services/quotes.service';
 import type { SystemConfigData } from '../pages/SystemConfig';
 import logoUrl from '../../assets/logo.png';
-import { numerosALetras, PAYMENT_METHOD_LABEL } from './printSaleTicket';
+import { numerosALetras, PAYMENT_METHOD_LABEL, formatSaleItemName, getComboDetailLines } from './printSaleTicket';
 
 /**
  * Documentos imprimibles en tamaño carta (factura/comprobante de venta y cotización) con el
@@ -142,7 +142,7 @@ function buildHtml(doc: LetterDoc, sysConfig: SystemConfigData | null): string {
     <tbody>
       ${doc.lines.map((l) => `<tr>
         <td class="c"><b>${l.quantity}</b>${l.unit ? ` ${esc(unitLabel(l.unit))}` : ''}</td>
-        <td>${esc(l.description)}${l.code ? `<span class="code">${esc(l.code)}</span>` : ''}</td>
+        <td>${esc(l.description)}${l.code ? `<span class="code">${esc(l.code)}</span>` : ''}${(l as any).subLines?.length ? `<div style="margin-top:3px;padding-left:8px;font-size:10px;color:#4b5563;line-height:1.35">${(l as any).subLines.map((sl: string) => `<div>${esc(sl)}</div>`).join('')}</div>` : ''}</td>
         <td class="r">${money(l.unitPrice)}</td>
         <td class="r"><b>${money(l.total)}</b></td>
       </tr>`).join('')}
@@ -224,8 +224,9 @@ export async function printSaleInvoiceLetter(saleOrPartial: SaleResponse, sysCon
     },
     lines: (sale.items || []).map((i: any) => ({
       quantity: Number(i.quantity),
-      unit: i.unitType,
-      description: i.customName || i.product?.name || 'Producto',
+      unit: i.comboSnapshot?.offerType === 'COMBO' ? 'COMBO' : (i.unitType || i.product?.unit),
+      description: formatSaleItemName(i) || 'Producto',
+      subLines: getComboDetailLines(i),
       code: i.product?.internalCode,
       unitPrice: Number(i.unitPrice),
       total: Number(i.totalPrice),
@@ -262,8 +263,8 @@ export function printQuoteLetter(quote: QuoteResponse, sysConfig: SystemConfigDa
     },
     lines: (quote.items || []).map((i) => ({
       quantity: Number(i.quantity),
-      unit: i.unitType,
-      description: i.customName || i.product?.name || 'Producto',
+      unit: i.unitType || i.product?.unit,
+      description: formatSaleItemName(i as any) || 'Producto',
       code: i.product?.internalCode,
       unitPrice: Number(i.unitPrice),
       total: Number(i.totalPrice),
@@ -302,8 +303,8 @@ export function downloadQuotePdf(quote: QuoteResponse, sysConfig: SystemConfigDa
     },
     lines: (quote.items || []).map((i) => ({
       quantity: Number(i.quantity),
-      unit: i.unitType,
-      description: i.customName || i.product?.name || 'Producto',
+      unit: i.unitType || i.product?.unit,
+      description: formatSaleItemName(i as any) || 'Producto',
       code: i.product?.internalCode,
       unitPrice: Number(i.unitPrice),
       total: Number(i.totalPrice),

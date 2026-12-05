@@ -1,6 +1,14 @@
 import { apiRequest } from '../config/api';
 
-export type ComboValidityStatus = 'VIGENTE' | 'PROGRAMADO' | 'VENCIDO' | 'AGOTADO' | 'INACTIVO';
+export type ComboLifecycleStatus = 'BORRADOR' | 'ACTIVA' | 'INACTIVA' | 'FINALIZADA';
+export type ComboValidityStatus =
+  | 'BORRADOR'
+  | 'VIGENTE'
+  | 'PROGRAMADO'
+  | 'VENCIDO'
+  | 'AGOTADO'
+  | 'INACTIVO'
+  | 'FINALIZADA';
 export type ComboOfferType = 'OFERTA' | 'COMBO';
 
 export interface ComboItemPayload {
@@ -26,8 +34,20 @@ export interface CreateComboPayload {
   validFrom?: string | null;
   validUntil?: string | null;
   maxQuantity?: number | null;
+  status?: ComboLifecycleStatus;
   isActive?: boolean;
   items: ComboItemPayload[];
+}
+
+export interface ComboComponentAvailability {
+  productId: number;
+  productName: string;
+  unit: string;
+  availableStock: number;
+  requiredPerCombo: number;
+  possibleCombos: number;
+  missingForOne: number;
+  isBonus: boolean;
 }
 
 export interface ProductComboItemResponse {
@@ -41,6 +61,8 @@ export interface ProductComboItemResponse {
   regularUnitPrice: number;
   isBonus: boolean;
   availableStock?: number;
+  possibleCombos?: number | null;
+  isLimiting?: boolean;
   componentProduct?: {
     id: number;
     name: string;
@@ -69,6 +91,7 @@ export interface ProductComboResponse {
   regularPrice: number;
   promoPrice: number;
   totalCost: number;
+  bonusCostTotal?: number;
   marginPercent: number;
   validFrom?: string | null;
   validUntil?: string | null;
@@ -76,6 +99,9 @@ export interface ProductComboResponse {
   soldQuantity?: number;
   remainingPromoQuota?: number | null;
   componentVirtualStock?: number;
+  limitingComponent?: ComboComponentAvailability | null;
+  shortages?: ComboComponentAvailability[];
+  status?: ComboLifecycleStatus;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -129,6 +155,13 @@ export const combosService = {
     return await apiRequest<ProductComboResponse>(`/catalog/combos/${id}/toggle`, {
       method: 'PATCH',
       body: JSON.stringify({ isActive }),
+    });
+  },
+
+  updateStatus: async (id: number, status: ComboLifecycleStatus): Promise<ProductComboResponse> => {
+    return await apiRequest<ProductComboResponse>(`/catalog/combos/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
     });
   },
 

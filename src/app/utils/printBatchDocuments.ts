@@ -5,6 +5,7 @@ import { PurchaseResponse, purchasesService } from '../services/purchases.servic
 import type { SystemConfigData } from '../pages/SystemConfig';
 import logoUrl from '../../assets/logo.png';
 import { toast } from 'sonner';
+import { formatSaleItemName, formatComboBonusLinesHtml } from './printSaleTicket';
 
 const PAYMENT_METHOD_LABEL: Record<string, string> = {
   EFECTIVO: 'Efectivo',
@@ -111,7 +112,7 @@ function buildSaleTicketBodyHtml(sale: SaleResponse, sysConfig: SystemConfigData
         ${(sale.items || []).map((i: any) => `<tr>
           <td><span style="display:inline-block;width:11px;height:11px;border:1.5px solid #000;vertical-align:middle"></span></td>
           <td>${Number(i.quantity)}</td>
-          <td>${i.customName || i.product?.name || ''}</td>
+          <td>${formatSaleItemName(i)}${formatComboBonusLinesHtml(i)}</td>
           <td class="tr">${fmt(Number(i.unitPrice))}</td>
           <td class="tr">${fmt(Number(i.totalPrice))}</td>
         </tr>`).join('')}
@@ -208,8 +209,8 @@ function buildQuoteTicketBodyHtml(fullQuote: QuoteResponse, sysConfig: SystemCon
       </tr></thead>
       <tbody>
         ${(fullQuote.items || []).map(i => `<tr>
-          <td>${Number(i.quantity)}${i.unitType ? ` ${formatUnitLabel(i.unitType)}` : ''}</td>
-          <td>${i.product?.name || ''}</td>
+          <td>${Number(i.quantity)}</td>
+          <td>${formatSaleItemName(i as any)}</td>
           <td class="tr">${fmt(Number(i.unitPrice))}</td>
           <td class="tr">${fmt(Number(i.totalPrice))}</td>
         </tr>`).join('')}
@@ -541,7 +542,7 @@ export async function printSequentialFacturaSheets(sales: SaleResponse[]): Promi
               ${items.map((item) => `
                 <tr>
                   <td class="text-sm text-gray">${item.product?.id || '-'}</td>
-                  <td class="font-bold">${item.customName || item.product?.name || 'Producto Desconocido'}</td>
+                  <td class="font-bold">${formatSaleItemName(item as any) || 'Producto Desconocido'}${formatComboBonusLinesHtml(item)}</td>
                   <td class="center font-black text-lg">${Number(item.quantity)}</td>
                   <td class="right">${formatMoney(item.unitPrice)}</td>
                   <td class="right font-bold">${formatMoney(item.totalPrice)}</td>
@@ -843,7 +844,7 @@ export async function printSequentialDeliveryNotes(notes: DeliveryNoteResponse[]
               ${(items || []).map((item: any) => `
                 <tr>
                   <td class="text-sm text-gray">${item.product?.id || '-'}</td>
-                  <td class="font-bold">${item.customName || item.product?.name || 'Producto Desconocido'}</td>
+                  <td class="font-bold">${formatSaleItemName(item as any) || 'Producto Desconocido'}${formatComboBonusLinesHtml(item)}</td>
                   <td class="center font-black text-lg">${Number(item.quantity)}</td>
                   ${isSale ? `<td class="right">${formatMoney(item.unitPrice)}</td>` : ''}
                   ${isSale ? `<td class="right font-bold">${formatMoney(item.totalPrice)}</td>` : ''}
@@ -1226,7 +1227,7 @@ export async function printSequentialPurchaseOrders(purchases: PurchaseResponse[
               ${items.map((item: any) => `
                 <tr>
                   <td class="text-sm text-gray">${item.product?.id || item.productId || '-'}</td>
-                  <td class="font-bold">${item.customName || item.product?.name || 'Producto Desconocido'}</td>
+                  <td class="font-bold">${formatSaleItemName(item as any) || 'Producto Desconocido'}${formatComboBonusLinesHtml(item)}</td>
                   <td class="center font-black text-lg">${Number(item.quantity)}</td>
                   <td class="right">${formatMoney(item.unitCost)}</td>
                   <td class="right font-bold">${formatMoney(item.totalCost)}</td>

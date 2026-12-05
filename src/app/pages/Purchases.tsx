@@ -567,21 +567,29 @@ export function Purchases() {
     }
   };
 
-  const addProductToNewPurchase = (product: any) => {
+  const addProductToNewPurchase = async (product: any) => {
+    const fallbackCost = Number(product.costPrice ?? 0);
+    let alreadyExists = false;
+
     setNewPurchase(prev => {
       const items = prev.items || [];
       const existing = items.find(i => i.productId === product.id);
       if (existing) {
+        alreadyExists = true;
         toast.info("El producto ya está en la lista");
         return prev;
       }
       return {
         ...prev,
-        items: [...items, { 
-          productId: product.id, 
-          productName: product.name, 
-          quantity: 1, 
-          unitCost: product.price, // Defaulting to price, user should adjust to cost
+        items: [...items, {
+          productId: product.id,
+          productName: product.name,
+          quantity: 1,
+          unitCost: fallbackCost,
+          lastRealCost: fallbackCost > 0 ? fallbackCost : null,
+          lastCostSource: fallbackCost > 0 ? 'COSTO_PRODUCTO' : 'SIN_HISTORIAL',
+          lastCostDate: null,
+          lastCostSupplier: null,
           unitType: product.unit,
           unitFactor: 1,
           baseUnit: product.unit,
@@ -591,6 +599,36 @@ export function Purchases() {
     });
     setProductSearch("");
     setProductResults([]);
+
+    if (alreadyExists) return;
+
+    // Consultar último costo real de compra (#27) para precargarlo como referencia editable
+    try {
+      const info = await purchasesService.getLastProductCost(
+        product.id,
+        newPurchase.supplierId ? Number(newPurchase.supplierId) : undefined,
+      );
+      if (info && info.lastCost !== null && info.lastCost !== undefined) {
+        setNewPurchase(prev => ({
+          ...prev,
+          items: (prev.items || []).map((it: any) => {
+            if (it.productId !== product.id) return it;
+            const factor = Number(it.unitFactor || 1);
+            const suggested = Number((Number(info.lastCost) * factor).toFixed(4));
+            return {
+              ...it,
+              unitCost: suggested,
+              lastRealCost: Number(info.lastCost),
+              lastCostSource: info.source,
+              lastCostDate: info.lastPurchaseDate,
+              lastCostSupplier: info.supplierName,
+            };
+          }),
+        }));
+      }
+    } catch {
+      // Mantiene el costo de catálogo como respaldo
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -1538,6 +1576,21 @@ export function Purchases() {
                               setNewPurchase({...newPurchase, items: newItems});
                             }}
                           />
+                          {item.lastRealCost !== null && item.lastRealCost !== undefined && (
+                            <p
+                              className="text-[10px] text-[var(--text-sec)] mt-1 leading-tight"
+                              title={
+                                item.lastCostDate
+                                  ? `Última compra: ${new Date(item.lastCostDate).toLocaleDateString('es-SV')}${item.lastCostSupplier ? ` (${item.lastCostSupplier})` : ''}`
+                                  : 'Costo base de referencia'
+                              }
+                            >
+                              Últ. costo real:{' '}
+                              <strong className="text-emerald-600 dark:text-emerald-400">
+                                ${(Number(item.lastRealCost) * Number(item.unitFactor || 1)).toFixed(4)}
+                              </strong>
+                            </p>
+                          )}
                         </TableCell>
                         <TableCell className="text-right font-black text-[var(--primary)]">
                           ${(Number(item.quantity) * Number(item.unitCost)).toFixed(4)}

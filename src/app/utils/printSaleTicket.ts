@@ -29,6 +29,68 @@ function enteroALetras(n: number): string {
   return n.toString();
 }
 
+export function formatSoldUnit(unitType?: string | null, fallbackUnit?: string | null): string {
+  const raw = (unitType || fallbackUnit || '').trim();
+  if (!raw) return '';
+  return raw.replace(/_/g, ' ').toUpperCase();
+}
+
+/**
+ * Formatea el nombre del producto incluyendo siempre la unidad/presentación realmente vendida
+ * entre paréntesis: ej. "ALENGORDE 1 LIBRA (ARROBA)", "MARTILLO (UNIDAD)".
+ * Aplica de forma genérica para cualquier unidad o presentación existente o futura.
+ */
+export function formatSaleItemName(item: {
+  customName?: string | null;
+  unitType?: string | null;
+  product?: { name?: string | null; unit?: string | null; isCombo?: boolean | null } | null;
+  comboSnapshot?: { offerType?: string; items?: any[] } | null;
+}): string {
+  const baseName = (item.customName || item.product?.name || '').trim();
+  if (!baseName) return '';
+  const isComboOffer =
+    item.comboSnapshot?.offerType === 'COMBO' ||
+    (Boolean(item.product?.isCombo) && item.comboSnapshot?.offerType !== 'OFERTA');
+  const unit = isComboOffer
+    ? 'COMBO'
+    : formatSoldUnit(item.unitType, item.product?.unit);
+  if (!unit) return baseName;
+  return `${baseName} (${unit})`;
+}
+
+/**
+ * Devuelve las líneas de detalle de los productos incluidos en un combo (o cualquier oferta con
+ * múltiples componentes o bonificaciones) para mostrarlas en tickets, PDF e impresiones.
+ */
+export function getComboDetailLines(item: any): string[] {
+  const snap = item?.comboSnapshot;
+  const snapItems: any[] = Array.isArray(snap?.items) ? snap.items : [];
+  if (!snapItems.length) return [];
+
+  const isCombo = snap?.offerType === 'COMBO' || snapItems.length > 1 || snapItems.some((ci) => ci?.isBonus);
+  if (!isCombo) return [];
+
+  const comboQtySold = Number(snap?.comboQtySold ?? item?.quantity ?? 1);
+
+  return snapItems.map((ci: any) => {
+    const unit = formatSoldUnit(ci.unitType);
+    const hasPerCombo = ci.quantityPerCombo !== undefined && ci.quantityPerCombo !== null;
+    const qty = hasPerCombo
+      ? Number((Number(ci.quantityPerCombo) * comboQtySold).toFixed(2))
+      : Number(ci.totalQuantityDeducted ?? 0);
+    const bonusTag = ci.isBonus ? ' (Bonif. $0.00)' : '';
+    return `• ${qty}${unit ? ` ${unit}` : ''} ${ci.productName || ''}${bonusTag}`;
+  });
+}
+
+export function formatComboBonusLinesHtml(item: any): string {
+  const lines = getComboDetailLines(item);
+  if (!lines.length) return '';
+  return `<div style="font-size:9.5px;font-weight:normal;margin-top:2px;padding-left:6px;line-height:1.3">${lines
+    .map((line) => `<div>${line}</div>`)
+    .join('')}</div>`;
+}
+
 export function numerosALetras(n: number): string {
   const intPart = Math.floor(n);
   const cents = Math.round((n - intPart) * 100);
@@ -124,7 +186,7 @@ ${companyPhone ? `<div class="center">Tel: ${companyPhone}</div>` : ''}
     ${(sale.items || []).map((i: any) => `<tr>
       <td><span style="display:inline-block;width:11px;height:11px;border:1.5px solid #000;vertical-align:middle"></span></td>
       <td>${Number(i.quantity)}</td>
-      <td>${i.customName || i.product?.name || ''}</td>
+      <td>${formatSaleItemName(i)}${formatComboBonusLinesHtml(i)}</td>
       <td class="tr">${fmt(Number(i.unitPrice))}</td>
       <td class="tr">${fmt(Number(i.totalPrice))}</td>
     </tr>`).join('')}
