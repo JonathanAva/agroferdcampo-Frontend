@@ -158,14 +158,75 @@ export function NewQuote() {
         if (quote.tags && Array.isArray(quote.tags)) {
           setQuoteTagIds(quote.tags.map((t) => t.tagId));
         }
-        if (quote.requiresTransport) {
+        // Clonar / reabrir TODOS los datos de envío (priorizando los confirmados en venta/albarán si existen)
+        const linkedSale: any = (quote as any).sale;
+        const linkedNote: any = linkedSale?.deliveryNotes?.[0];
+        const hasTransport = Boolean(
+          quote.requiresTransport || linkedSale?.requiresTransport || linkedNote,
+        );
+        if (hasTransport) {
+          const sourceRef = linkedSale?.deliveryAddressRef || (quote as any).deliveryAddressRef || null;
+          const baseAddrData = addressRefToData(sourceRef);
+          const recipientName =
+            linkedSale?.recipientName ||
+            linkedNote?.recipientName ||
+            (quote as any).recipientName ||
+            baseAddrData?.recipientName ||
+            undefined;
+          const recipientPhone =
+            linkedSale?.recipientPhone ||
+            linkedNote?.recipientPhone ||
+            (quote as any).recipientPhone ||
+            baseAddrData?.recipientPhone ||
+            undefined;
+          const requiresUrbaneo = Boolean(
+            linkedSale?.requiresUrbaneo ||
+            linkedNote?.requiresUrbaneo ||
+            (quote as any).requiresUrbaneo ||
+            baseAddrData?.requiresUrbaneo ||
+            false,
+          );
+          const urbaneoNotes =
+            linkedSale?.urbaneoNotes ||
+            linkedNote?.urbaneoNotes ||
+            (quote as any).urbaneoNotes ||
+            baseAddrData?.urbaneoNotes ||
+            undefined;
+          const isUrgent = Boolean(
+            linkedSale?.isUrgent ||
+            linkedNote?.isUrgent ||
+            (quote as any).isUrgent ||
+            baseAddrData?.isUrgent ||
+            false,
+          );
+          const mergedAddressData = baseAddrData
+            ? {
+                ...baseAddrData,
+                recipientName,
+                recipientPhone,
+                requiresUrbaneo,
+                urbaneoNotes,
+                isUrgent,
+              }
+            : undefined;
+          const rawScheduled =
+            linkedSale?.scheduledDeliveryAt ||
+            linkedNote?.scheduledAt ||
+            (quote as any).scheduledDeliveryAt ||
+            undefined;
+
           setTransportData({
             requiresTransport: true,
-            vehicleId: quote.vehicleId || undefined,
-            driverId: quote.driverId || undefined,
-            deliveryAddress: quote.deliveryAddress || "",
-            deliveryAddressData: addressRefToData((quote as any).deliveryAddressRef),
-            scheduledDeliveryAt: undefined // o extraer si existe
+            isUrgent,
+            recipientName,
+            recipientPhone,
+            requiresUrbaneo,
+            urbaneoNotes,
+            vehicleId: linkedSale?.vehicleId || linkedNote?.vehicleId || quote.vehicleId || undefined,
+            driverId: linkedSale?.driverId || linkedNote?.driverId || quote.driverId || undefined,
+            deliveryAddress: linkedSale?.deliveryAddress || linkedNote?.deliveryAddress || quote.deliveryAddress || "",
+            deliveryAddressData: mergedAddressData,
+            scheduledDeliveryAt: rawScheduled ? new Date(rawScheduled).toISOString().slice(0, 16) : undefined,
           });
         }
         

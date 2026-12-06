@@ -329,8 +329,15 @@ export function Quotes() {
           ...(requiresCashRegister ? { cashRegisterId: batchCashRegisterId! } : {}),
           ...(quote.requiresTransport ? {
             requiresTransport: true,
+            isUrgent: (quote as any).isUrgent ?? false,
+            recipientName: (quote as any).recipientName || (quote as any).deliveryAddressRef?.recipientName || undefined,
+            recipientPhone: (quote as any).recipientPhone || (quote as any).deliveryAddressRef?.recipientPhone || undefined,
+            requiresUrbaneo: (quote as any).requiresUrbaneo ?? (quote as any).deliveryAddressRef?.requiresUrbaneo ?? false,
+            urbaneoNotes: (quote as any).urbaneoNotes || (quote as any).deliveryAddressRef?.urbaneoNotes || undefined,
             vehicleId: quote.vehicleId || undefined,
+            driverId: quote.driverId || undefined,
             deliveryAddress: quote.deliveryAddress || undefined,
+            deliveryAddressData: addressRefToData((quote as any).deliveryAddressRef),
           } : {})
         });
         successCount++;
@@ -573,26 +580,57 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
     });
   };
 
+  const buildTransportDataFromQuote = (q?: QuoteResponse | null): TransportData => {
+    const refData = addressRefToData((q as any)?.deliveryAddressRef);
+    const recipientPhone =
+      (q as any)?.recipientPhone ||
+      refData?.recipientPhone ||
+      (q?.customer as any)?.phone ||
+      undefined;
+    const recipientName =
+      (q as any)?.recipientName ||
+      refData?.recipientName ||
+      q?.customer?.name ||
+      undefined;
+    const isUrgent = Boolean((q as any)?.isUrgent ?? refData?.isUrgent ?? false);
+    const requiresUrbaneo = Boolean((q as any)?.requiresUrbaneo ?? refData?.requiresUrbaneo ?? false);
+    const urbaneoNotes = (q as any)?.urbaneoNotes || refData?.urbaneoNotes || undefined;
+
+    return {
+      requiresTransport: true,
+      isUrgent,
+      recipientName,
+      recipientPhone,
+      requiresUrbaneo,
+      urbaneoNotes,
+      deliveryAddress: q?.deliveryAddress || (q?.customer as any)?.address || '',
+      deliveryAddressData: refData
+        ? {
+            ...refData,
+            recipientName,
+            recipientPhone,
+            isUrgent,
+            requiresUrbaneo,
+            urbaneoNotes,
+          }
+        : undefined,
+      vehicleId: q?.vehicleId || undefined,
+      driverId: q?.driverId || undefined,
+    };
+  };
+
   const handleOpenConfirmModal = async (quote: QuoteResponse) => {
     let fullQuote = quote;
-    if (!quote.items || quote.items.length === 0) {
-      try {
-        fullQuote = await quotesService.getQuoteDetail(quote.id);
-      } catch (e) {
-        console.error("Error al cargar detalles de la cotización para confirmar:", e);
-      }
+    try {
+      fullQuote = await quotesService.getQuoteDetail(quote.id);
+    } catch (e) {
+      console.error("Error al cargar detalles de la cotización para confirmar:", e);
     }
     setQuoteToConfirm(fullQuote);
     setConfirmTagIds((fullQuote.tags || []).map((t) => t.tagId));
     setConfirmAllowNegativeStock(sysConfig?.allowNegativeStock ?? false);
     setSelectedPaymentMethod('EFECTIVO');
-    setTransportData(fullQuote.requiresTransport ? {
-      requiresTransport: true,
-      deliveryAddress: fullQuote.deliveryAddress || (fullQuote.customer as any)?.address || '',
-      deliveryAddressData: addressRefToData((fullQuote as any)?.deliveryAddressRef),
-      vehicleId: fullQuote.vehicleId || undefined,
-      driverId: undefined
-    } : null);
+    setTransportData(fullQuote.requiresTransport ? buildTransportDataFromQuote(fullQuote) : null);
     setSelectedCashRegisterId(null);
     setPaymentModalOpen(true);
     try {
@@ -1248,7 +1286,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                 </div>
               </div>
               
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 space-y-6 min-w-0">
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="bg-[var(--bg)] p-4 rounded-xl border border-[var(--border)]">
                     <p className="text-[10px] font-bold text-[var(--text-sec)] uppercase">Cliente</p>
@@ -1912,7 +1950,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
       {/* DIALOG CONFIRMAR VENTA Y MÉTODO DE PAGO */}
       <Dialog open={paymentModalOpen} onOpenChange={(o) => o ? setPaymentModalOpen(true) : confirmExit(() => setPaymentModalOpen(false))}>
         <DialogContent
-          className="sm:max-w-5xl w-[94vw] max-h-[92vh] overflow-y-auto bg-[var(--card)] border-[var(--border)] text-[var(--text-main)] p-6 sm:p-7"
+          className="sm:max-w-5xl w-[94vw] max-h-[92vh] overflow-y-auto overflow-x-hidden bg-[var(--card)] border-[var(--border)] text-[var(--text-main)] p-6 sm:p-7 flex flex-col"
           style={{ maxWidth: transportData?.requiresTransport ? "1060px" : "860px", width: "94vw" }}
         >
           <DialogHeader className="pb-3 border-b border-[var(--border)]">
@@ -1925,7 +1963,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
             </DialogDescription>
           </DialogHeader>
 
-          <div className="py-3 space-y-4">
+          <div className="py-3 space-y-4 min-w-0 w-full">
             {quoteToConfirm && (
               <div className="p-4 rounded-xl bg-[var(--bg)]/80 border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -2276,7 +2314,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
               <div className="grid grid-cols-2 gap-3 p-1.5 bg-[var(--bg)] rounded-xl border border-[var(--border)]">
                 <button
                   type="button"
-                  onClick={() => setTransportData(null)}
+                  onClick={() => setTransportData((prev) => (prev ? { ...prev, requiresTransport: false } : null))}
                   className={cn(
                     "flex items-center justify-center gap-2.5 py-3 px-4 rounded-lg font-bold text-sm transition-all cursor-pointer",
                     !transportData?.requiresTransport
@@ -2290,13 +2328,12 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                 <button
                   type="button"
                   onClick={() => {
-                    setTransportData({
-                      requiresTransport: true,
-                      deliveryAddress: quoteToConfirm?.deliveryAddress || (quoteToConfirm?.customer as any)?.address || '',
-                      deliveryAddressData: addressRefToData((quoteToConfirm as any)?.deliveryAddressRef),
-                      vehicleId: quoteToConfirm?.vehicleId || undefined,
-                      driverId: quoteToConfirm?.driverId || undefined,
-                    });
+                    if (transportData?.requiresTransport) return;
+                    setTransportData((prev) =>
+                      prev
+                        ? { ...prev, requiresTransport: true }
+                        : buildTransportDataFromQuote(quoteToConfirm),
+                    );
                   }}
                   className={cn(
                     "flex items-center justify-center gap-2.5 py-3 px-4 rounded-lg font-bold text-sm transition-all cursor-pointer",
@@ -2401,7 +2438,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
             </DialogDescription>
           </DialogHeader>
           
-          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden p-6 space-y-6 min-w-0">
             {/* Fila 1: Cliente + Vigencia */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Búsqueda de cliente */}
