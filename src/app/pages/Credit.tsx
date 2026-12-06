@@ -553,11 +553,18 @@ export function Credit() {
       return;
     }
 
+    const isTotal =
+      payment.paymentType === 'PAGO_TOTAL' ||
+      (payment.paymentType == null && payment.balanceAfter != null && Number(payment.balanceAfter) <= 0.009);
+    const titleLabel = isTotal ? 'PAGO TOTAL DE FACTURA' : 'ABONO A FACTURA';
+    const balanceBefore = payment.balanceBefore != null ? Number(payment.balanceBefore) : null;
+    const balanceAfter = payment.balanceAfter != null ? Number(payment.balanceAfter) : null;
+
     const html = `
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Recibo de Abono #${payment.id}</title>
+        <title>${isTotal ? 'Pago Total de Factura' : 'Abono a Factura'} #${payment.id}</title>
         <style>
           @page { margin: 0; }
           body {
@@ -573,6 +580,7 @@ export function Credit() {
           .bold { font-weight: bold; }
           .divider { border-bottom: 1px dashed #000; margin: 10px 0; }
           .row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+          .stamp { border: 1.5px solid #000; padding: 4px; margin: 6px 0; font-size: 11px; text-align: center; }
           h2 { margin: 0 0 5px 0; font-size: 16px; }
           p { margin: 0 0 5px 0; }
         </style>
@@ -584,13 +592,18 @@ export function Credit() {
           <p>Tel: 7216 6748</p>
           <p>agroferreteriadcampo@gmail.com</p>
           <div class="divider"></div>
-          <p class="bold" style="font-size: 14px;">COMPROBANTE DE ABONO</p>
+          <p class="bold" style="font-size: 14px;">${titleLabel}</p>
+          ${isTotal ? '<div class="stamp">FACTURA PAGADA EN SU TOTALIDAD</div>' : ''}
         </div>
         <div class="divider"></div>
         
         <div class="row">
           <span>N° Recibo:</span>
           <span>${payment.id.toString().padStart(6, '0')}</span>
+        </div>
+        <div class="row">
+          <span>Tipo:</span>
+          <span>${isTotal ? 'PAGO TOTAL' : 'ABONO PARCIAL'}</span>
         </div>
         <div class="row">
           <span>Fecha:</span>
@@ -608,22 +621,24 @@ export function Credit() {
         </div>
         <div class="row">
           <span>${payment.paymentMethod}</span>
-          <span>$${Number(payment.amount).toFixed(4)}</span>
+          <span>$${Number(payment.amount).toFixed(2)}</span>
         </div>
         ${payment.reference ? `<div class="row"><span>Referencia:</span><span>${payment.reference}</span></div>` : ''}
         
         <div class="divider"></div>
         
-        <div class="row bold" style="font-size: 14px; margin-top: 10px;">
-          <span>TOTAL ABONADO:</span>
-          <span>$${Number(payment.amount).toFixed(4)}</span>
+        ${balanceBefore !== null ? `<div class="row"><span>Saldo Anterior:</span><span>$${balanceBefore.toFixed(2)}</span></div>` : ''}
+        <div class="row bold" style="font-size: 14px; margin-top: 6px;">
+          <span>${isTotal ? 'TOTAL PAGADO:' : 'TOTAL ABONADO:'}</span>
+          <span>$${Number(payment.amount).toFixed(2)}</span>
         </div>
+        ${balanceAfter !== null ? `<div class="row"><span>Saldo Pendiente:</span><span>$${isTotal ? '0.00' : balanceAfter.toFixed(2)}</span></div>` : ''}
         
         <div class="divider"></div>
         <div class="center" style="margin-top: 20px;">
           <p style="font-size: 11px; margin-bottom: 8px;">
-            * Este documento NO es una factura válida. 
-            Es únicamente un comprobante de abono a cuenta. *
+            * Este documento NO es una factura válida.
+            ${isTotal ? 'Comprobante de factura pagada en su totalidad.' : 'Es únicamente un comprobante de abono parcial a factura.'} *
           </p>
           <p class="bold">¡Gracias por su pago!</p>
           <p>*** COPIA CLIENTE ***</p>
@@ -818,11 +833,12 @@ export function Credit() {
       return;
     }
 
+    const allPaidInFull = data.items.length > 0 && data.items.every((it) => it.newRemaining <= 0.009);
     const html = `
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Comprobante de Abono Múltiple - ${data.batchId}</title>
+        <title>${allPaidInFull ? 'Pago Total Múltiple' : 'Comprobante de Abono Múltiple'} - ${data.batchId}</title>
         <style>
           @page { margin: 0; }
           body {
@@ -838,6 +854,7 @@ export function Credit() {
           .bold { font-weight: bold; }
           .divider { border-bottom: 1px dashed #000; margin: 10px 0; }
           .row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+          .stamp { border: 1.5px solid #000; padding: 4px; margin: 6px 0; font-size: 11px; text-align: center; }
           h2 { margin: 0 0 5px 0; font-size: 16px; }
           p { margin: 0 0 5px 0; }
         </style>
@@ -849,7 +866,8 @@ export function Credit() {
           <p>Tel: 7216 6748</p>
           <p>agroferreteriadcampo@gmail.com</p>
           <div class="divider"></div>
-          <p class="bold" style="font-size: 14px;">COMPROBANTE DE ABONO MÚLTIPLE</p>
+          <p class="bold" style="font-size: 14px;">${allPaidInFull ? 'PAGO TOTAL DE FACTURAS' : 'COMPROBANTE DE ABONO MÚLTIPLE'}</p>
+          ${allPaidInFull ? '<div class="stamp">FACTURAS PAGADAS EN SU TOTALIDAD</div>' : ''}
         </div>
         <div class="divider"></div>
         <div class="row">
@@ -871,26 +889,28 @@ export function Credit() {
         ${data.reference ? `<div class="row"><span>Referencia:</span><span>${data.reference}</span></div>` : ''}
 
         <div class="divider"></div>
-        <div class="bold" style="margin-bottom: 6px; font-size: 12px;">DESGLOSE DE FACTURAS ABONADAS:</div>
-        ${data.items.map(it => `
+        <div class="bold" style="margin-bottom: 6px; font-size: 12px;">DESGLOSE DE FACTURAS APLICADAS:</div>
+        ${data.items.map(it => {
+          const itemPaidFull = it.newRemaining <= 0.009;
+          return `
           <div class="row">
             <span>${it.ref}</span>
-            <span>Abono: $${it.amount.toFixed(4)}</span>
+            <span>${itemPaidFull ? 'PAGO TOTAL' : 'ABONO'}: $${it.amount.toFixed(2)}</span>
           </div>
           <div class="row" style="font-size: 11px; color: #444; margin-bottom: 4px;">
-            <span>Ant: $${it.oldRemaining.toFixed(4)}</span>
-            <span>Nuevo Saldo: $${it.newRemaining.toFixed(4)}</span>
-          </div>
-        `).join('')}
+            <span>Ant: $${it.oldRemaining.toFixed(2)}</span>
+            <span>${itemPaidFull ? 'PAGADA ($0.00)' : `Pendiente: $${it.newRemaining.toFixed(2)}`}</span>
+          </div>`;
+        }).join('')}
 
         <div class="divider"></div>
         <div class="row bold" style="font-size: 14px; margin-top: 6px;">
-          <span>TOTAL ABONADO:</span>
-          <span>$${data.totalAmount.toFixed(4)}</span>
+          <span>${allPaidInFull ? 'TOTAL PAGADO:' : 'TOTAL ABONADO:'}</span>
+          <span>$${data.totalAmount.toFixed(2)}</span>
         </div>
         <div class="row" style="margin-top: 4px; font-size: 12px;">
           <span>Nuevo Saldo Deudor:</span>
-          <span>$${data.newTotalDebt.toFixed(4)}</span>
+          <span>$${data.newTotalDebt.toFixed(2)}</span>
         </div>
 
         <div class="divider"></div>
@@ -1879,10 +1899,29 @@ export function Credit() {
                             </TableCell>
                           </TableRow>
                         ) : (
-                          currentSpecificPayments.map(p => (
+                          currentSpecificPayments.map(p => {
+                            const isTotal = p.paymentType === 'PAGO_TOTAL' || (p.paymentType == null && p.balanceAfter != null && Number(p.balanceAfter) <= 0.009);
+                            return (
                             <TableRow key={p.id} className={p.status === 'ANULADO' ? 'opacity-60' : undefined}>
                               <TableCell>
-                                {new Date(p.createdAt).toLocaleString()}
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span>{new Date(p.createdAt).toLocaleString()}</span>
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      isTotal
+                                        ? "text-[9px] font-black bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                                        : "text-[9px] font-black bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                                    }
+                                  >
+                                    {isTotal ? 'PAGO TOTAL' : 'ABONO'}
+                                  </Badge>
+                                </div>
+                                {p.balanceAfter != null && (
+                                  <span className="block text-[10px] text-[var(--text-sec)] mt-0.5">
+                                    {isTotal ? 'Factura liquidada ($0.00)' : `Pendiente tras abono: $${Number(p.balanceAfter).toFixed(2)}`}
+                                  </span>
+                                )}
                                 {p.status === 'ANULADO' && (
                                   <span className="block text-[11px] text-rose-600" title={p.voidReason || undefined}>
                                     ANULADO por {p.voidedBy?.fullName || 'usuario'}{p.voidReason ? ` · ${p.voidReason}` : ''}
@@ -1893,15 +1932,16 @@ export function Credit() {
                               <TableCell>{p.reference || '-'}</TableCell>
                               <TableCell>{p.user?.fullName || '-'}</TableCell>
                               <TableCell className={`text-right font-bold ${p.status === 'ANULADO' ? 'line-through text-[var(--text-sec)]' : 'text-emerald-600'}`}>
-                                ${Number(p.amount).toFixed(4)}
+                                ${Number(p.amount).toFixed(2)}
                               </TableCell>
                               <TableCell className="text-center">
-                                <Button variant="ghost" size="icon" onClick={() => handleOpenPaymentDetail(p)} className="text-[var(--primary)] hover:bg-[var(--primary)]/10" title="Ver Detalle de Abono">
+                                <Button variant="ghost" size="icon" onClick={() => handleOpenPaymentDetail(p)} className="text-[var(--primary)] hover:bg-[var(--primary)]/10" title="Ver Detalle del Pago">
                                   <FileText size={16} />
                                 </Button>
                               </TableCell>
                             </TableRow>
-                          ))
+                            );
+                          })
                         )}
                       </TableBody>
                     </Table>

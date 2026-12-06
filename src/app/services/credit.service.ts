@@ -43,6 +43,9 @@ export interface CreditPayment {
   };
   /** ANULADO: el abono se conserva, pero su monto volvió al saldo del crédito */
   status?: 'ACTIVO' | 'ANULADO';
+  paymentType?: 'ABONO' | 'PAGO_TOTAL' | string | null;
+  balanceBefore?: number | string | null;
+  balanceAfter?: number | string | null;
   voidedAt?: string | null;
   voidReason?: string | null;
   voidedBy?: { id?: number; fullName: string } | null;

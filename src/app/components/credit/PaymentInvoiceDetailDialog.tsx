@@ -11,7 +11,7 @@ import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { CreditPayment } from '../../services/credit.service';
-import { printPaymentVoucher } from '../../utils/printPaymentVoucher';
+import { printPaymentVoucher, isCreditTotalPayment } from '../../utils/printPaymentVoucher';
 import { getSaleDetail, SaleResponse, fetchDtePdfBlob } from '../../services/sales.service';
 import { printSaleTicket } from '../../utils/printSaleTicket';
 import {
@@ -182,15 +182,17 @@ export function PaymentInvoiceDetailDialog({
                 </div>
               )}
               <div>
-                <DialogTitle className="text-xl font-black text-[var(--text-main)] flex items-center gap-2">
+                <DialogTitle className="text-xl font-black text-[var(--text-main)] flex items-center gap-2 flex-wrap">
                   {viewMode === 'invoice'
                     ? `Factura / Venta #${activeSaleId}`
-                    : `Factura Asociada al Pago #${payment.id}`}
+                    : `${isCreditTotalPayment(payment as any) ? 'Pago Total de Factura' : 'Abono a Factura'} #${payment.id}`}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-[var(--text-sec)] mt-0.5">
                   {viewMode === 'invoice'
                     ? 'Detalle de productos, valores fiscales e información de emisión'
-                    : 'Movimiento de abono aplicado a cuenta por cobrar'}
+                    : isCreditTotalPayment(payment as any)
+                      ? 'Factura pagada en su totalidad (saldo liquidado a $0.00)'
+                      : 'Movimiento de abono parcial aplicado a cuenta por cobrar'}
                 </DialogDescription>
               </div>
             </div>
@@ -231,7 +233,9 @@ export function PaymentInvoiceDetailDialog({
                   <p className="text-xs font-semibold text-[var(--text-main)]">{payment.paymentMethod}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-[var(--text-sec)] block">Monto Abonado</span>
+                  <span className="text-[10px] font-bold uppercase text-[var(--text-sec)] block">
+                    {isCreditTotalPayment(payment as any) ? 'Total Pagado' : 'Monto Abonado'}
+                  </span>
                   <p className="text-base font-black text-emerald-600">${Number(payment.amount).toFixed(2)}</p>
                 </div>
               </div>
@@ -286,7 +290,12 @@ export function PaymentInvoiceDetailDialog({
                             {pOrig != null && (
                               <span><strong className="text-[var(--text-main)]">Monto Original:</strong> ${pOrig.toFixed(2)}</span>
                             )}
-                            <span><strong className="text-emerald-600">Abono Aplicado:</strong> ${Number(p.amount).toFixed(2)}</span>
+                            <span>
+                              <strong className="text-emerald-600">
+                                {isCreditTotalPayment(p as any) ? 'Pago Total Aplicado:' : 'Abono Aplicado:'}
+                              </strong>{' '}
+                              ${Number(p.amount).toFixed(2)}
+                            </span>
                             {pRem != null && (
                               <span><strong className="text-rose-600">Saldo Restante:</strong> ${pRem.toFixed(2)}</span>
                             )}

@@ -65,6 +65,10 @@ interface Product {
   name: string;
   price: number;
   costPrice: number;
+  baseCostPrice?: number | null;
+  costIncludesVat?: boolean;
+  costIncludesRetention?: boolean;
+  costTaxMode?: 'BASE' | 'COMPOUND';
   stock: number;
   category: { id?: number; name: string };
   subcategory?: { id: number; name: string } | null;
@@ -430,6 +434,10 @@ export function NewQuote() {
       description: p.description || null,
       price: Number(publicPrice),
       costPrice: Number(p.costPrice) || 0,
+      baseCostPrice: p.baseCostPrice !== null && p.baseCostPrice !== undefined ? Number(p.baseCostPrice) : null,
+      costIncludesVat: Boolean(p.costIncludesVat),
+      costIncludesRetention: Boolean(p.costIncludesRetention),
+      costTaxMode: p.costTaxMode === 'COMPOUND' ? 'COMPOUND' : 'BASE',
       stock: Number(stockValue),
       category: p.category || { name: "General" },
       subcategory: p.subcategory || null,
@@ -611,8 +619,10 @@ export function NewQuote() {
     const baseCost = existingInCart ? Number(existingInCart.costPrice) : (Number(product.costPrice) || 0);
     const initialPrice = existingInCart ? Number(existingInCart.unitPrice) : (Number(product.price) || 0);
     let initialMargin = 0;
-    if (baseCost > 0 && initialPrice > baseCost) {
+    if (baseCost > 0) {
       initialMargin = ((initialPrice - baseCost) / baseCost) * 100;
+    } else if (initialPrice > 0) {
+      initialMargin = 100;
     }
     setMarginForm({
       quantity: existingInCart ? existingInCart.quantity : 1,
@@ -1981,11 +1991,21 @@ export function NewQuote() {
 
                 {costsUnlocked && (<>
                 <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <Label className="text-xs font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                       <Percent size={13} />
-                      Costo por {formatUnitLabel(marginForm.unitType || selectedProduct.unit)} (Cotización)
+                      {selectedProduct.costIncludesVat || selectedProduct.costIncludesRetention
+                        ? `Costo Final por ${formatUnitLabel(marginForm.unitType || selectedProduct.unit)}`
+                        : `Costo por ${formatUnitLabel(marginForm.unitType || selectedProduct.unit)} (Cotización)`}
                     </Label>
+                    {(selectedProduct.costIncludesVat || selectedProduct.costIncludesRetention) && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                        {[
+                          selectedProduct.costIncludesVat ? '+IVA' : null,
+                          selectedProduct.costIncludesRetention ? '+1%' : null,
+                        ].filter(Boolean).join(' ')}
+                      </span>
+                    )}
                     {(() => {
                       const origBase = (selectedProduct as any).originalCostPrice !== undefined
                         ? Number((selectedProduct as any).originalCostPrice)
@@ -2016,7 +2036,15 @@ export function NewQuote() {
                     />
                   </div>
                   <p className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80 font-medium">
-                    * Modifica el costo únicamente para esta cotización sin alterar el inventario.
+                    {(selectedProduct.costIncludesVat || selectedProduct.costIncludesRetention) && selectedProduct.baseCostPrice != null ? (
+                      <>
+                        Costo base de referencia:{' '}
+                        <strong>${(Number(selectedProduct.baseCostPrice) * marginForm.unitFactor).toFixed(4)}</strong>
+                        {' · '}Modificar aquí aplica solo a esta cotización sin alterar el catálogo.
+                      </>
+                    ) : (
+                      '* Modifica el costo únicamente para esta cotización sin alterar el inventario.'
+                    )}
                   </p>
                 </div>
 
@@ -2064,13 +2092,21 @@ export function NewQuote() {
                 <div className="p-4 rounded-xl border border-[var(--border)] bg-[var(--bg)] flex justify-between items-center">
                   {costsUnlocked ? (
                     <div>
-                      <span className="text-xs font-bold text-[var(--text-sec)] uppercase tracking-wider block mb-1">Margen Actual</span>
-                      <span className={cn(
-                        "text-xl font-black",
-                        marginForm.marginPercent < 5 ? "text-rose-500" : "text-emerald-600"
-                      )}>
-                        {marginForm.marginPercent.toFixed(1)}%
-                      </span>
+                      <span className="text-xs font-bold text-[var(--text-sec)] uppercase tracking-wider block mb-1">Margen / Rentabilidad</span>
+                      <div className="flex items-baseline gap-2">
+                        <span className={cn(
+                          "text-xl font-black",
+                          marginForm.marginPercent < 5 ? "text-rose-500" : "text-emerald-600"
+                        )}>
+                          {marginForm.marginPercent.toFixed(1)}%
+                        </span>
+                        <span className={cn(
+                          "text-xs font-bold",
+                          (marginForm.unitPrice - marginForm.costPerUnit) < 0 ? "text-rose-500" : "text-emerald-600/80"
+                        )}>
+                          ({(marginForm.unitPrice - marginForm.costPerUnit) >= 0 ? '+' : ''}${((marginForm.unitPrice - marginForm.costPerUnit) * marginForm.quantity).toFixed(2)})
+                        </span>
+                      </div>
                     </div>
                   ) : <span />}
                   <div className="text-right">

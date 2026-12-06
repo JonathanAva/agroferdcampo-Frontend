@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import logo from "../../assets/logo.png";
 import { useNavigate } from "react-router";
 import {
@@ -69,7 +69,6 @@ import { UnsavedChangesDialog } from "../components/ui/unsaved-changes-dialog";
 import { ProductDescriptionPopover } from "../components/products/ProductDescriptionPopover";
 import { ProductTechnicalSheetModal } from "../components/products/ProductTechnicalSheetModal";
 import { PostSaleQuickBar, DteQuickKind } from "../components/pos/PostSaleQuickBar";
-import { PaymentConfirmationDialog, PaymentConfirmationDetails } from "../components/ui/PaymentConfirmationDialog";
 
 // --- Types ---
 interface PriceOption {
@@ -484,7 +483,6 @@ export function POS() {
     }
   };
   const [uploadingReceipt, setUploadingReceipt] = useState<Record<number, boolean>>({});
-  const [confirmPaymentProps, setConfirmPaymentProps] = useState<Omit<PaymentConfirmationDetails, 'isOpen' | 'onOpenChange'> | null>(null);
 
   // Cash Shift States
   const [activeShift, setActiveShift] = useState<CashShift | null>(null);
@@ -1589,12 +1587,65 @@ export function POS() {
     setShowMixedPaymentModal(true);
   };
 
+  // #34 — Cálculo de efectivo recibido, vuelto y validación de cobro (solo efectivo permite vuelto)
+  const checkoutPaymentSummary = useMemo(() => {
+    const totalEntered = payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const cashEntered = payments
+      .filter((p) => p.paymentMethod === "EFECTIVO")
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const nonCashEntered = totalEntered - cashEntered;
+    const hasCash = payments.some((p) => p.paymentMethod === "EFECTIVO");
+    const shortfall = Math.max(0, Number((total - totalEntered).toFixed(4)));
+    const excessNonCash = !hasCash
+      ? Math.max(0, Number((totalEntered - total).toFixed(4)))
+      : Math.max(0, Number((nonCashEntered - total).toFixed(4)));
+    const changeDue =
+      hasCash && excessNonCash <= 0.01 && totalEntered > total + 0.001
+        ? Number((totalEntered - total).toFixed(2))
+        : 0;
+    const canConfirm =
+      totalEntered >= total - 0.01 &&
+      excessNonCash <= 0.01 &&
+      (hasCash || Math.abs(totalEntered - total) <= 0.01);
+
+    return {
+      totalEntered,
+      cashEntered,
+      nonCashEntered,
+      hasCash,
+      shortfall,
+      excessNonCash,
+      changeDue,
+      canConfirm,
+    };
+  }, [payments, total]);
+
+  const buildNormalizedPaymentsForSale = () => {
+    const { changeDue } = checkoutPaymentSummary;
+    if (changeDue <= 0) {
+      return payments.map((p) => ({ ...p, amount: Number(p.amount || 0) }));
+    }
+    // Restar el vuelto únicamente del(los) pago(s) en EFECTIVO para registrar como ingreso solo el total de la venta
+    let remainingChange = changeDue;
+    return payments.map((p) => {
+      const amt = Number(p.amount || 0);
+      if (p.paymentMethod === "EFECTIVO" && remainingChange > 0) {
+        const deduct = Math.min(amt, remainingChange);
+        remainingChange = Number((remainingChange - deduct).toFixed(2));
+        return { ...p, amount: Number((amt - deduct).toFixed(2)) };
+      }
+      return { ...p, amount: amt };
+    }).filter((p) => p.amount > 0 || payments.length === 1);
+  };
+
   const executeProcessSale = async () => {
     if (cart.length === 0) return;
-    // Validación extra: suma de pagos debe cuadrar con el total
-    const sumPayments = payments.reduce((sum, p) => sum + p.amount, 0);
-    if (Math.abs(sumPayments - total) > 0.01) {
-      toast.error(`La suma de los pagos ($${sumPayments.toFixed(4)}) no coincide con el total ($${total.toFixed(4)})`);
+    if (!checkoutPaymentSummary.canConfirm) {
+      if (checkoutPaymentSummary.shortfall > 0.01) {
+        toast.error(`El monto recibido es menor al total. Faltan $${checkoutPaymentSummary.shortfall.toFixed(2)}.`);
+      } else {
+        toast.error(`Solo los pagos en efectivo permiten recibir un monto mayor al total y dar vuelto.`);
+      }
       return;
     }
 
@@ -1607,7 +1658,15 @@ export function POS() {
     setProcessingOverlay(true);
     setLoading(true);
 
-    const paymentsUsed = payments;
+    // Registrar en backend y caja únicamente el total real de la venta (el vuelto no entra ni es gasto)
+    const normalizedPayments = buildNormalizedPaymentsForSale();
+    const cashReceiptMeta =
+      checkoutPaymentSummary.hasCash && checkoutPaymentSummary.changeDue > 0
+        ? {
+            cashReceived: checkoutPaymentSummary.cashEntered,
+            changeDue: checkoutPaymentSummary.changeDue,
+          }
+        : undefined;
 
     const hasBackorderItem = cart.some(
       (i) => !isServiceProduct(i) && (
@@ -1620,13 +1679,13 @@ export function POS() {
       const sale = await createSale({
         customerId: selectedCustomer?.id,
         cashRegisterId: activeShift?.cashRegisterId ? Number(activeShift.cashRegisterId) : undefined,
-        paymentMethod: payments[0]?.paymentMethod || 'EFECTIVO',
-        payments: payments,
+        paymentMethod: normalizedPayments[0]?.paymentMethod || 'EFECTIVO',
+        payments: normalizedPayments,
         totalAmount: total,
         taxAmount: iva,
         allowBackorder: hasBackorderItem,
         allowNegativeStock: saleAllowNegativeStock !== null ? saleAllowNegativeStock : sysConfig?.allowNegativeStock,
-        dueDate: payments.some(p => p.paymentMethod === "CREDITO") && checkoutDueDate ? checkoutDueDate : undefined,
+        dueDate: normalizedPayments.some(p => p.paymentMethod === "CREDITO") && checkoutDueDate ? checkoutDueDate : undefined,
         items: cart.flatMap((i) =>
           i.selections.map((s) => ({
             productId: s.priceType === "OFERTA" && i.activeOffer ? i.activeOffer.comboProductId : i.id,
@@ -1653,8 +1712,12 @@ export function POS() {
         } : {})
       });
 
-      toast.success("Venta registrada exitosamente");
-      printSaleReceipt(sale, paymentsUsed);
+      toast.success(
+        cashReceiptMeta
+          ? `Venta registrada — Vuelto: $${cashReceiptMeta.changeDue.toFixed(2)}`
+          : "Venta registrada exitosamente",
+      );
+      printSaleReceipt(sale, normalizedPayments, cashReceiptMeta);
       setRecentCompletedSale(sale);
       if (transportData?.requiresTransport) {
         toast.success('Albarán de entrega generado automáticamente', {
@@ -1696,40 +1759,9 @@ export function POS() {
     }
   };
 
-  const processSale = () => {
-    if (cart.length === 0) return;
-    const sumPayments = payments.reduce((sum, p) => sum + p.amount, 0);
-    if (Math.abs(sumPayments - total) > 0.01) {
-      toast.error(`La suma de los pagos ($${sumPayments.toFixed(4)}) no coincide con el total ($${total.toFixed(4)})`);
-      return;
-    }
-
-    const customerName = selectedCustomer?.name || "Cliente Ocasional / Consumidor Final";
-    const paymentMethodsSummary = payments.map(p => `${p.paymentMethod}: $${Number(p.amount).toFixed(2)}`).join(', ');
-    const isCredit = payments.some(p => p.paymentMethod === 'CREDITO');
-    const cashAccount = activeShift?.cashRegister?.name 
-      ? activeShift.cashRegister.name 
-      : activeShift 
-      ? `Caja Turno #${activeShift.id}` 
-      : user?.branch 
-      ? `Caja Sucursal (${user.branch})` 
-      : 'Caja Mostrador';
-
-    setConfirmPaymentProps({
-      operationType: isCredit ? 'Venta al Crédito' : 'Cobro de Venta (POS)',
-      amount: total,
-      paymentMethod: paymentMethodsSummary || selectedPayment,
-      relatedPerson: customerName,
-      personRole: "Cliente",
-      documentNumber: `Nueva Venta (${cart.length} ítem${cart.length > 1 ? 's' : ''})`,
-      cashRegisterOrAccount: cashAccount,
-      confirmLabel: "Confirmar Cobro",
-      onConfirm: async () => {
-        setConfirmPaymentProps(null);
-        await executeProcessSale();
-      },
-      onCancel: () => setConfirmPaymentProps(null),
-    });
+  // #33 — Cobro directo al presionar "Confirmar Venta" (sin ventana adicional "Confirmación Requerida")
+  const processSale = async () => {
+    await executeProcessSale();
   };
 
   const handlePreSale = async () => {
@@ -1893,6 +1925,7 @@ ${companyPhone ? `<div class="center">Tel: ${companyPhone}</div>` : ""}
   const printSaleReceipt = (
     sale: any,
     paymentsUsed: { paymentMethod: string; amount: number }[],
+    cashMeta?: { cashReceived: number; changeDue: number },
   ) => {
     const fmt = (n: number) => `$${n.toFixed(2)}`;
     const totalNum = Number(sale.totalAmount);
@@ -2013,6 +2046,8 @@ ${companyPhone ? `<div class="center">Tel: ${companyPhone}</div>` : ""}
 
 <div class="row"><span class="bold">Total en letras:</span><span>${totalInWords}</span></div>
 ${paymentConditionHtml}
+${cashMeta && cashMeta.changeDue > 0 ? `<div class="row"><span>Efectivo recibido:</span><span>${fmt(cashMeta.cashReceived)}</span></div>
+<div class="row bold"><span>Vuelto:</span><span>${fmt(cashMeta.changeDue)}</span></div>` : ""}
 
 <hr class="d">
 <div class="center bold" style="margin-top:6px">Gracias por su compra</div>
@@ -4199,14 +4234,45 @@ ${paymentConditionHtml}
             </Button>
           </div>
 
-          <DialogFooter className="flex-col sm:flex-row gap-3 pt-4 border-t border-[var(--border)]">
-            <div className="flex-1 flex justify-between items-center w-full">
-              <span className="text-sm font-bold text-[var(--text-sec)]">Resta:</span>
-              <span className={cn("text-lg font-black", (total - payments.reduce((sum, p) => sum + p.amount, 0)) === 0 ? "text-emerald-500" : "text-rose-500")}>
-                ${(total - payments.reduce((sum, p) => sum + p.amount, 0)).toFixed(4)}
-              </span>
-            </div>
-            <div className="flex gap-2 w-full sm:w-auto">
+          <DialogFooter className="flex-col gap-3 pt-4 border-t border-[var(--border)]">
+            {checkoutPaymentSummary.changeDue > 0 ? (
+              <div className="w-full rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-1">
+                <div className="flex items-center justify-between text-xs text-[var(--text-sec)]">
+                  <span>Total: <strong className="text-[var(--text-main)]">${total.toFixed(2)}</strong></span>
+                  <span>Efectivo recibido: <strong className="text-[var(--text-main)]">${checkoutPaymentSummary.cashEntered.toFixed(2)}</strong></span>
+                </div>
+                <div className="flex items-center justify-between pt-1 border-t border-emerald-500/20">
+                  <span className="text-sm font-black uppercase text-emerald-700 dark:text-emerald-400">VUELTO:</span>
+                  <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+                    ${checkoutPaymentSummary.changeDue.toFixed(2)}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="w-full flex justify-between items-center">
+                {checkoutPaymentSummary.shortfall > 0.01 ? (
+                  <>
+                    <span className="text-sm font-bold text-rose-500">Falta por cubrir:</span>
+                    <span className="text-lg font-black text-rose-500">
+                      ${checkoutPaymentSummary.shortfall.toFixed(2)}
+                    </span>
+                  </>
+                ) : checkoutPaymentSummary.excessNonCash > 0.01 ? (
+                  <>
+                    <span className="text-xs font-bold text-rose-500">Excede el total (solo efectivo da vuelto):</span>
+                    <span className="text-lg font-black text-rose-500">
+                      +${checkoutPaymentSummary.excessNonCash.toFixed(2)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-sm font-bold text-[var(--text-sec)]">Saldo pendiente:</span>
+                    <span className="text-lg font-black text-emerald-500">$0.00</span>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 w-full">
               <Button variant="ghost" onClick={() => confirmExit(() => setShowMixedPaymentModal(false))} className="flex-1 sm:flex-none">
                 Cancelar
               </Button>
@@ -4220,7 +4286,7 @@ ${paymentConditionHtml}
                     }
                   }
                 }}
-                disabled={loading || Math.abs(payments.reduce((sum, p) => sum + p.amount, 0) - total) > 0.01}
+                disabled={loading || !checkoutPaymentSummary.canConfirm}
                 className={cn(
                   "flex-1 sm:flex-none text-white font-bold",
                   hasZeroStockItems ? "bg-amber-600 hover:bg-amber-700" : "bg-[var(--primary)]"
@@ -4447,14 +4513,6 @@ ${paymentConditionHtml}
       />
 
       <UnsavedChangesDialog open={exitDialogOpen} onConfirm={confirmDiscard} onCancel={cancelDiscard} />
-
-      {confirmPaymentProps && (
-        <PaymentConfirmationDialog
-          isOpen={!!confirmPaymentProps}
-          onOpenChange={(open) => !open && setConfirmPaymentProps(null)}
-          {...confirmPaymentProps}
-        />
-      )}
 
       <ProductTechnicalSheetModal
         product={technicalSheetProduct}

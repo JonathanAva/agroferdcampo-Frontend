@@ -3,7 +3,7 @@ import { ArrowLeft, History, Banknote, CreditCard, Smartphone, Package, Ban, Pri
 import { useAuth } from '../context/AuthContext';
 import { VoidRecordDialog } from '../components/common/VoidRecordDialog';
 import { PaymentInvoiceDetailDialog } from '../components/credit/PaymentInvoiceDetailDialog';
-import { printPaymentVoucher } from '../utils/printPaymentVoucher';
+import { printPaymentVoucher, isCreditTotalPayment } from '../utils/printPaymentVoucher';
 import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
@@ -150,6 +150,7 @@ export function CreditPayments() {
               ) : (
                 payments.map(p => {
                   const voided = p.status === 'ANULADO';
+                  const isTotal = isCreditTotalPayment(p as any);
                   const docLabel = p.creditSale?.sale?.dteResponse?.numeroControl
                     || (p.creditSale?.saleId ? `Venta #${p.creditSale.saleId}` : (p.creditSale?.id ? `Crédito #${p.creditSale.id}` : 'Cuenta corriente'));
 
@@ -164,8 +165,20 @@ export function CreditPayments() {
                       </span>
                     </TableCell>
                     <TableCell className="font-bold text-[var(--text-main)]">
-                      {voided && <Badge variant="destructive" className="mr-2 text-[10px]">ANULADO</Badge>}
-                      {p.customer?.name || '—'}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {voided && <Badge variant="destructive" className="text-[10px]">ANULADO</Badge>}
+                        <Badge
+                          variant="outline"
+                          className={
+                            isTotal
+                              ? "text-[9px] font-black bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                              : "text-[9px] font-black bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30"
+                          }
+                        >
+                          {isTotal ? 'PAGO TOTAL' : 'ABONO'}
+                        </Badge>
+                        <span>{p.customer?.name || '—'}</span>
+                      </div>
                       {voided && (
                         <span className="block text-[11px] font-normal text-rose-600 mt-0.5">
                           Anulado por {p.voidedBy?.fullName || 'usuario'}
@@ -185,11 +198,17 @@ export function CreditPayments() {
                           <FileText size={13} className="shrink-0 text-[var(--primary)]" />
                           {docLabel}
                         </span>
-                        {p.creditSale?.status && (
+                        {(p as any).balanceAfter != null ? (
+                          <span className="text-[10px] text-[var(--text-sec)]">
+                            {isTotal
+                              ? 'Pagada en su totalidad ($0.00)'
+                              : `Pendiente tras pago: $${Number((p as any).balanceAfter).toFixed(2)}`}
+                          </span>
+                        ) : p.creditSale?.status ? (
                           <span className="text-[10px] text-[var(--text-sec)]">
                             Estado: <strong className="uppercase">{p.creditSale.status}</strong>
                           </span>
-                        )}
+                        ) : null}
                       </button>
                     </TableCell>
                     <TableCell>

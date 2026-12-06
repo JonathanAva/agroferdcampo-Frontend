@@ -2573,6 +2573,23 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
                                     </div>
                                   </div>
                                 </div>
+                                {(() => {
+                                  const saleP = parseFloat(watch(`prices.${i}.price`) || "");
+                                  const finalC = computedCostBreakdown.finalCost;
+                                  if (!Number.isFinite(saleP) || saleP <= 0 || finalC <= 0) return null;
+                                  const profit = saleP - finalC;
+                                  const marginPct = (profit / finalC) * 100;
+                                  return (
+                                    <div className="mt-2 pt-1.5 border-t border-[var(--border)]/60 flex items-center justify-between text-[10px]">
+                                      <span className="text-[var(--text-sec)]">
+                                        Comparación vs Costo Final (${finalC.toFixed(4)})
+                                      </span>
+                                      <span className={cn("font-black", profit < 0 ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400")}>
+                                        Margen: {marginPct.toFixed(1)}% ({profit >= 0 ? "+" : ""}${profit.toFixed(2)})
+                                      </span>
+                                    </div>
+                                  );
+                                })()}
                                 {priceFields.length > 1 && (
                                   <button
                                     type="button"
