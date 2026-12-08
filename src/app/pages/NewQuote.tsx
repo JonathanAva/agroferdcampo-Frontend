@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import {
   Search, Plus, Minus, Trash2, ShoppingCart, User, CheckCircle2,
   X, ArrowLeft, Percent, Package, Loader2, Award, Tag, PlusCircle,
-  Calendar as CalendarIcon, Check, Edit3, Lock, EyeOff, FileText, AlertTriangle, UserCog
+  Calendar as CalendarIcon, Check, Edit3, Lock, EyeOff, FileText, AlertTriangle, UserCog, Info as InfoIcon
 } from "lucide-react";
 import { apiRequest } from "../config/api";
 import { quotesService } from "../services/quotes.service";
@@ -30,6 +30,7 @@ import type { CostAccessResponse, QuoteTag } from "../services/quotes.service";
 import { useAuth } from "../context/AuthContext";
 import { ProductFormDialog } from "../components/products/ProductFormDialog";
 import { ProductDescriptionPopover } from "../components/products/ProductDescriptionPopover";
+import { ProductTechnicalSheetModal, hasTechnicalSheet } from "../components/products/ProductTechnicalSheetModal";
 
 interface POSBrand {
   id: number;
@@ -82,7 +83,16 @@ interface Product {
   description?: string | null;
   isService?: boolean;
   trackStock?: boolean;
-  classification?: string;
+  classification?: string | null;
+  chemicalFamily?: string | null;
+  agrochemicalType?: string | null;
+  formulation?: string | null;
+  dosage?: string | null;
+  veterinaryType?: string | null;
+  targetSpecies?: string | null;
+  activeIngredients?: string | null;
+  technicalNotes?: string | null;
+  technicalData?: any;
 }
 
 interface CartItem extends Product {
@@ -346,6 +356,8 @@ export function NewQuote() {
 
   const [savingQuote, setSavingQuote] = useState(false);
   const [newProductModalOpen, setNewProductModalOpen] = useState(false);
+  const [technicalSheetProduct, setTechnicalSheetProduct] = useState<Product | null>(null);
+  const [technicalSheetOpen, setTechnicalSheetOpen] = useState(false);
 
   const [sysConfig, setSysConfig] = useState<any>(null);
   const [quoteAllowNegativeStock, setQuoteAllowNegativeStock] = useState<boolean | null>(null);
@@ -514,6 +526,16 @@ export function NewQuote() {
         priceDetalle: u.priceDetalle !== null && u.priceDetalle !== undefined ? Number(u.priceDetalle) : null,
         priceMayorista: u.priceMayorista !== null && u.priceMayorista !== undefined ? Number(u.priceMayorista) : null,
       })) : [],
+      classification: p.classification || null,
+      chemicalFamily: p.chemicalFamily || null,
+      agrochemicalType: p.agrochemicalType || null,
+      formulation: p.formulation || null,
+      dosage: p.dosage || null,
+      veterinaryType: p.veterinaryType || null,
+      targetSpecies: p.targetSpecies || null,
+      activeIngredients: p.activeIngredients || null,
+      technicalNotes: p.technicalNotes || null,
+      technicalData: p.technicalData || null,
     };
   };
 
@@ -1490,6 +1512,20 @@ export function NewQuote() {
                       </button>
                       <div className="flex items-center gap-1">
                         <ProductDescriptionPopover product={product} />
+                        {hasTechnicalSheet(product) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTechnicalSheetProduct(product);
+                              setTechnicalSheetOpen(true);
+                            }}
+                            className="size-5 rounded flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 shrink-0 transition-colors"
+                            title="Ficha Técnica (Agroservicio / Veterinaria)"
+                          >
+                            <InfoIcon size={11} />
+                          </button>
+                        )}
                         <Badge variant={stock < 10 ? "destructive" : "secondary"} className="text-[9px] px-1.5 py-0 shrink-0">
                           {stock} {product.unit}
                         </Badge>
@@ -1818,7 +1854,23 @@ export function NewQuote() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-1">
                             <p className="font-bold text-sm text-[var(--text-main)] leading-tight truncate" title={item.customName || item.name}>{item.customName || item.name}</p>
-                            <ProductDescriptionPopover product={item} side="left" />
+                            <div className="flex items-center gap-1 shrink-0">
+                              <ProductDescriptionPopover product={item} side="left" />
+                              {hasTechnicalSheet(item) && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setTechnicalSheetProduct(item);
+                                    setTechnicalSheetOpen(true);
+                                  }}
+                                  className="size-5 rounded flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 shrink-0 transition-colors"
+                                  title="Ficha Técnica (Agroservicio / Veterinaria)"
+                                >
+                                  <InfoIcon size={11} />
+                                </button>
+                              )}
+                            </div>
                           </div>
                           <div className="flex items-center gap-1.5 mt-0.5">
                             <span className="text-[10px] font-bold text-[var(--primary)] uppercase tracking-wide">{formatUnitLabel(item.unitType)}</span>
@@ -2020,6 +2072,20 @@ export function NewQuote() {
                       </Badge>
                     )}
                     <ProductDescriptionPopover product={selectedProduct} side="bottom" />
+                    {hasTechnicalSheet(selectedProduct) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setTechnicalSheetProduct(selectedProduct);
+                          setTechnicalSheetOpen(true);
+                        }}
+                        className="size-6 rounded flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 shrink-0 transition-colors"
+                        title="Ficha Técnica (Agroservicio / Veterinaria)"
+                      >
+                        <InfoIcon size={13} />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2429,6 +2495,12 @@ export function NewQuote() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <ProductTechnicalSheetModal
+        product={technicalSheetProduct}
+        open={technicalSheetOpen}
+        onOpenChange={setTechnicalSheetOpen}
+      />
     </div>
   );
 }

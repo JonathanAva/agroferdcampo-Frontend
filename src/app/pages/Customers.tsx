@@ -77,7 +77,7 @@ export function Customers() {
   const [loading, setLoading] = useState(true);
   const [currentPage, setCurrentPage] = useState(1);
   
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const searchTerm = searchParams.get('search') || '';
   const showInactive = searchParams.get('showInactive') === 'true';
   const typeFilter = searchParams.get('type') || 'all';
@@ -110,6 +110,9 @@ export function Customers() {
     const openCustomerIdParam = searchParams.get("openCustomer");
     if (openCustomerIdParam && !isNaN(Number(openCustomerIdParam))) {
       const custId = Number(openCustomerIdParam);
+      const next = new URLSearchParams(searchParams);
+      next.delete("openCustomer");
+      setSearchParams(next, { replace: true });
       apiRequest<any>(`/customers/${custId}`)
         .then((cust) => {
           if (cust) {
@@ -119,6 +122,7 @@ export function Customers() {
         })
         .catch(() => {});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   const fetchCustomers = async () => {

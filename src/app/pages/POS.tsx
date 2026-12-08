@@ -67,7 +67,7 @@ import { TransportSelector, TransportData, validateTransport } from "../componen
 import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard";
 import { UnsavedChangesDialog } from "../components/ui/unsaved-changes-dialog";
 import { ProductDescriptionPopover } from "../components/products/ProductDescriptionPopover";
-import { ProductTechnicalSheetModal } from "../components/products/ProductTechnicalSheetModal";
+import { ProductTechnicalSheetModal, hasTechnicalSheet } from "../components/products/ProductTechnicalSheetModal";
 import { PostSaleQuickBar, DteQuickKind } from "../components/pos/PostSaleQuickBar";
 
 // --- Types ---
@@ -2540,13 +2540,7 @@ ${cashMeta && cashMeta.changeDue > 0 ? `<div class="row"><span>Efectivo recibido
                               </PopoverContent>
                             </Popover>
                             <ProductDescriptionPopover product={product} className="shrink-0" />
-                            {(product.classification === "AGROQUIMICO" ||
-                              product.classification === "VETERINARIO" ||
-                              !!product.agrochemicalType ||
-                              !!product.veterinaryType ||
-                              !!product.activeIngredients ||
-                              !!product.targetSpecies ||
-                              !!product.chemicalFamily) && (
+                            {hasTechnicalSheet(product) && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2865,13 +2859,7 @@ ${cashMeta && cashMeta.changeDue > 0 ? `<div class="row"><span>Efectivo recibido
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <ProductDescriptionPopover product={item} side="left" />
-                        {(item.classification === "AGROQUIMICO" ||
-                          item.classification === "VETERINARIO" ||
-                          !!item.agrochemicalType ||
-                          !!item.veterinaryType ||
-                          !!item.activeIngredients ||
-                          !!item.targetSpecies ||
-                          !!item.chemicalFamily) && (
+                        {hasTechnicalSheet(item) && (
                           <button
                             type="button"
                             onClick={(e) => {

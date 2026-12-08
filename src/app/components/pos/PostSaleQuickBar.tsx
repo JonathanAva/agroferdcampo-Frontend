@@ -44,14 +44,15 @@ export function PostSaleQuickBar({
 }: PostSaleQuickBarProps) {
   const [confirmKind, setConfirmKind] = useState<DteQuickKind | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
   const [progress, setProgress] = useState(100);
 
   useEffect(() => {
     if (!sale) return;
 
-    // Duración de la barra: 4.5 segundos
-    const duration = 4500;
+    // Duración de la barra: 8 segundos
+    const duration = 8000;
     const intervalTime = 50;
     const step = (intervalTime / duration) * 100;
 
@@ -65,7 +66,7 @@ export function PostSaleQuickBar({
         const next = prev - step;
         if (next <= 0) {
           clearInterval(interval);
-          onDismiss();
+          onDismissRef.current();
           return 0;
         }
         return next;
@@ -73,7 +74,7 @@ export function PostSaleQuickBar({
     }, intervalTime);
 
     return () => clearInterval(interval);
-  }, [sale, confirmKind, onDismiss]);
+  }, [sale?.id, confirmKind]);
 
   if (!sale) return null;
 

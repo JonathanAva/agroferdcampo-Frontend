@@ -48,6 +48,67 @@ interface ProductTechnicalSheetModalProps {
   onOpenChange: (open: boolean) => void;
 }
 
+function normalizeText(value?: string | null): string {
+  return (value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function formatTechnicalText(raw?: string | null): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map((v) => String(v ?? "").trim()).filter(Boolean).join(", ");
+      }
+    } catch {
+      // mantener texto original
+    }
+  }
+  return trimmed;
+}
+
+/** Determina si un producto corresponde a Agroservicio/Veterinaria o posee datos de ficha técnica. */
+export function hasTechnicalSheet(product?: TechnicalProductData | null): boolean {
+  if (!product) return false;
+
+  const classif = (product.classification || "").toUpperCase();
+  if (classif === "AGROQUIMICO" || classif === "VETERINARIO") return true;
+
+  if (
+    formatTechnicalText(product.activeIngredients) ||
+    product.formulation?.trim() ||
+    product.dosage?.trim() ||
+    product.chemicalFamily?.trim() ||
+    product.agrochemicalType?.trim() ||
+    product.veterinaryType?.trim() ||
+    product.targetSpecies?.trim() ||
+    product.technicalNotes?.trim()
+  ) {
+    return true;
+  }
+
+  if (product.technicalData && typeof product.technicalData === "object") {
+    const hasTdValue = Object.values(product.technicalData).some(
+      (v) => v !== null && v !== undefined && String(v).trim() !== "",
+    );
+    if (hasTdValue) return true;
+  }
+
+  const categoryName = normalizeText(
+    typeof product.category === "string" ? product.category : product.category?.name,
+  );
+  if (categoryName.includes("agro") || categoryName.includes("veterin")) {
+    return true;
+  }
+
+  return false;
+}
+
 export function ProductTechnicalSheetModal({
   product,
   open,
@@ -81,10 +142,11 @@ export function ProductTechnicalSheetModal({
     badge?: boolean;
   }[] = [];
 
-  if (product.activeIngredients?.trim()) {
+  const formattedActiveIngredients = formatTechnicalText(product.activeIngredients);
+  if (formattedActiveIngredients) {
     technicalItems.push({
       label: "Ingrediente Activo",
-      value: product.activeIngredients.trim(),
+      value: formattedActiveIngredients,
       icon: <FlaskConical size={16} className="text-emerald-600" />,
     });
   }

@@ -42,7 +42,7 @@ import {
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard';
 import { UnsavedChangesDialog } from '../components/ui/unsaved-changes-dialog';
 import { printSaleTicket as printSaleTicketUtil } from '../utils/printSaleTicket';
-import { printSaleInvoiceLetter, printQuoteLetter, downloadQuotePdf } from '../utils/printLetterDocuments';
+import { printSaleInvoiceLetter, printQuoteLetter } from '../utils/printLetterDocuments';
 import { CreditLimitDialog } from '../components/customers/CreditLimitDialog';
 import { CustomerDialog } from '../components/customers/CustomerDialog';
 import { Checkbox } from '../components/ui/checkbox';
@@ -854,6 +854,17 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
     }
   };
 
+  const handleDownloadQuotePdf = async (quoteId: number) => {
+    const code = quoteId.toString().padStart(6, '0');
+    const toastId = toast.loading(`Generando PDF de Cotización #${code}...`);
+    try {
+      await quotesService.downloadPdf(quoteId);
+      toast.success(`Cotización #${code} descargada en PDF`, { id: toastId });
+    } catch (e: any) {
+      toast.error(e?.message || 'Error al descargar el PDF de la cotización', { id: toastId });
+    }
+  };
+
   const handleOpenEmailModal = (quote: QuoteResponse) => {
     setEmailQuote(quote);
     setDestinationEmail(quote.customer?.email || '');
@@ -1070,15 +1081,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                             <FileText size={14} className="mr-2 text-blue-600" /> Imprimir Cotización (Carta)
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={async () => {
-                              try {
-                                const fullQuote = await quotesService.getQuoteDetail(quote.id);
-                                downloadQuotePdf(fullQuote, sysConfig);
-                                toast.success(`Descargando Cotización #${quote.id.toString().padStart(6, '0')} en PDF`);
-                              } catch {
-                                toast.error('Error al generar el PDF de la cotización');
-                              }
-                            }}
+                            onClick={() => handleDownloadQuotePdf(quote.id)}
                             className="font-bold cursor-pointer text-emerald-600 focus:text-emerald-700"
                           >
                             <FileDown size={14} className="mr-2 text-emerald-600" /> Descargar en PDF
@@ -1277,10 +1280,10 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => downloadQuotePdf(selectedQuote, sysConfig)}
+                      onClick={() => handleDownloadQuotePdf(selectedQuote.id)}
                       className="font-bold text-xs gap-1.5 cursor-pointer"
                     >
-                      <Printer size={13} /> PDF
+                      <FileDown size={13} /> Descargar PDF
                     </Button>
                   </div>
                 </div>
@@ -1577,10 +1580,7 @@ ${notes ? `<div class="stitle">Observaciones</div><div style="font-size:10px;mar
                 <div className="p-4 border-t border-[var(--border)] bg-[var(--bg)]/30 flex justify-end gap-3 flex-wrap">
                   <Button 
                     variant="outline" 
-                    onClick={() => {
-                      downloadQuotePdf(selectedQuote, sysConfig);
-                      toast.success(`Descargando Cotización #${selectedQuote.id.toString().padStart(6, '0')} en PDF`);
-                    }}
+                    onClick={() => handleDownloadQuotePdf(selectedQuote.id)}
                     className="font-bold text-emerald-600 border-emerald-500/40 hover:bg-emerald-500/10"
                   >
                     <FileDown size={16} className="mr-2 text-emerald-600" /> Descargar PDF

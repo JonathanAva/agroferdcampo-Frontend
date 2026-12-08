@@ -821,6 +821,9 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
     const openProductIdParam = searchParams.get("openProduct");
     if (openProductIdParam && !isNaN(Number(openProductIdParam))) {
       const prodId = Number(openProductIdParam);
+      const next = new URLSearchParams(searchParams);
+      next.delete("openProduct");
+      setSearchParams(next, { replace: true });
       apiRequest<any>(`/catalog/products/${prodId}`)
         .then((prod) => {
           if (prod) {
@@ -829,6 +832,7 @@ export function Catalog({ hideTitle }: { hideTitle?: boolean } = {}) {
         })
         .catch(() => {});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   const openCopyDialog = (product: CatalogProduct) => {

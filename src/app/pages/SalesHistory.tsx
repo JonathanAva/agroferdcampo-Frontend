@@ -222,13 +222,19 @@ export function SalesHistory() {
   useEffect(() => {
     const openSaleIdParam = searchParams.get("openSaleId") || searchParams.get("saleId");
     if (openSaleIdParam && !isNaN(Number(openSaleIdParam))) {
-      getSaleDetail(Number(openSaleIdParam))
+      const saleIdNum = Number(openSaleIdParam);
+      const next = new URLSearchParams(searchParams);
+      next.delete("openSaleId");
+      next.delete("saleId");
+      setSearchParams(next, { replace: true });
+      getSaleDetail(saleIdNum)
         .then((s) => {
           setSelectedSale(s);
           setDetailModalOpen(true);
         })
         .catch(() => {});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   const statusFilter = searchParams.get("status") || "all";

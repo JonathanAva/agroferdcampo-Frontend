@@ -1,5 +1,5 @@
 // src/app/services/quotes.service.ts
-import { apiRequest } from '../config/api';
+import { API_BASE_URL, apiRequest } from '../config/api';
 
 const BASE = '/quotes';
 
@@ -248,6 +248,47 @@ export const quotesService = {
       method: 'POST',
       body: JSON.stringify({ email }),
     });
+  },
+
+  downloadPdf: async (id: number): Promise<void> => {
+    const token = localStorage.getItem('agro-token');
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const response = await fetch(`${API_BASE_URL}${BASE}/${id}/pdf`, {
+      cache: 'no-store',
+      headers,
+    });
+
+    if (response.status === 401) {
+      localStorage.removeItem('agro-token');
+      localStorage.removeItem('agro-user');
+      window.location.href = '/login';
+      throw new Error('Tu sesión ha expirado. Por favor inicia sesión de nuevo.');
+    }
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.message || `Error al descargar PDF (${response.status})`);
+    }
+
+    const blob = await response.blob();
+    const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+    if (String.fromCharCode(...head) !== '%PDF') {
+      throw new Error('El servidor no devolvió un archivo PDF válido.');
+    }
+
+    const filename = `Cotizacion-${String(id).padStart(6, '0')}.pdf`;
+    const blobUrl = window.URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
   },
 
   // ── Etiquetas personalizadas de cotizaciones ──
